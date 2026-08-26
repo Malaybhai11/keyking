@@ -38,16 +38,31 @@ export async function checkProxyHealth() {
 
 export function findDesktopBinary() {
   const home = os.homedir();
+  const localAppData = process.env.LOCALAPPDATA || path.join(home, "AppData", "Local");
+  const programFiles = process.env.ProgramFiles || "C:\\Program Files";
+  const programFilesX86 = process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)";
+
   const possiblePaths = [
+    // Linux / macOS user & system bin
     path.join(home, ".local", "bin", "keyking-desktop"),
     "/usr/local/bin/keyking-desktop",
     "/usr/bin/keyking-desktop",
-    path.join(home, "AppData", "Local", "Programs", "Key King", "Key King.exe"),
-    path.join(home, "AppData", "Local", "keyking", "bin", "keyking.exe"),
+    // macOS App Bundles
     "/Applications/Key King.app/Contents/MacOS/Key King",
-    // Also check local repo debug/release builds
+    "/Applications/Key.King.app/Contents/MacOS/Key.King",
+    path.join(home, "Applications", "Key King.app", "Contents", "MacOS", "Key King"),
+    // Windows Paths
+    path.join(localAppData, "keyking", "bin", "keyking-desktop.exe"),
+    path.join(localAppData, "keyking", "bin", "keyking.exe"),
+    path.join(localAppData, "Programs", "Key King", "Key King.exe"),
+    path.join(localAppData, "Programs", "keyking", "keyking.exe"),
+    path.join(programFiles, "Key King", "Key King.exe"),
+    path.join(programFilesX86, "Key King", "Key King.exe"),
+    // Local repo debug/release builds
     path.resolve("apps/desktop/src-tauri/target/release/keyking"),
     path.resolve("apps/desktop/src-tauri/target/debug/keyking"),
+    path.resolve("apps/desktop/src-tauri/target/release/keyking.exe"),
+    path.resolve("apps/desktop/src-tauri/target/debug/keyking.exe"),
   ];
 
   for (const p of possiblePaths) {
@@ -55,13 +70,14 @@ export function findDesktopBinary() {
   }
 
   try {
-    const cmd = process.platform === "win32" ? "where keyking-desktop" : "which keyking-desktop";
+    const cmd = process.platform === "win32" ? "where keyking-desktop.exe" : "which keyking-desktop";
     const found = execSync(cmd, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
     if (found && fs.existsSync(found)) return found;
   } catch {}
 
   return null;
 }
+
 
 export async function startGateway(detached = true) {
   const health = await checkProxyHealth();

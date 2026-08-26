@@ -487,7 +487,7 @@ simulate_progress "Verifying..." 0.6
 
 echo -e "  ${BR_GREEN}${CHECKMARK}${RESET} Binary integrity verified"
 
-# ═══════════════════════════════════════════════════════════════════════
+## ═══════════════════════════════════════════════════════════════════════
 # STEP 4 — Install Binary
 # ═══════════════════════════════════════════════════════════════════════
 
@@ -498,9 +498,37 @@ FINAL_PATH=""
 if [ "$OS" = "windows" ]; then
     WIN_BIN_DIR="$HOME/AppData/Local/keyking/bin"
     mkdir -p "$WIN_BIN_DIR"
-    cp "$TMP_DIR/$APP_NAME.exe" "$WIN_BIN_DIR/$APP_NAME.exe" 2>/dev/null || cp "$TMP_DIR/$APP_NAME" "$WIN_BIN_DIR/$APP_NAME"
-    chmod +x "$WIN_BIN_DIR/$APP_NAME"*
-    FINAL_PATH="$WIN_BIN_DIR/$APP_NAME"
+
+    # Find the extracted desktop binary
+    WIN_EXTRACTED_EXE=$(find "$TMP_DIR" -type f \( -name "keyking.exe" -o -name "keyking-desktop.exe" -o -name "Key King.exe" -o -name "keyking" \) | head -1)
+
+    if [ -n "$WIN_EXTRACTED_EXE" ] && [ -f "$WIN_EXTRACTED_EXE" ]; then
+        cp "$WIN_EXTRACTED_EXE" "$WIN_BIN_DIR/keyking-desktop.exe" 2>/dev/null || true
+        cp "$WIN_EXTRACTED_EXE" "$WIN_BIN_DIR/keyking.exe" 2>/dev/null || true
+        chmod +x "$WIN_BIN_DIR"/*.exe 2>/dev/null || true
+        (sleep 0.2) &
+        spinner "Installed KeyKing Desktop application in ${BR_YELLOW}${WIN_BIN_DIR}${RESET}" $!
+    fi
+
+    # Install standalone keyking Node CLI script & shim
+    KEYKING_CLI_SHIM="${WIN_BIN_DIR}/keyking.cmd"
+    cat << 'EOF' > "$TMP_DIR/keyking.cmd"
+@echo off
+node "%~dp0keyking" %*
+EOF
+    cp "$TMP_DIR/keyking.cmd" "$KEYKING_CLI_SHIM"
+
+    cat << 'EOF' > "$TMP_DIR/keyking.ps1"
+$scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+& node "$scriptDir/keyking" @args
+exit $LASTEXITCODE
+EOF
+    cp "$TMP_DIR/keyking.ps1" "${WIN_BIN_DIR}/keyking.ps1"
+
+    (curl -fsSL "https://keyking.ledgion.in/keyking" -o "$WIN_BIN_DIR/keyking" 2>/dev/null) || true
+    chmod +x "$WIN_BIN_DIR/keyking" 2>/dev/null || true
+
+    FINAL_PATH="$KEYKING_CLI_SHIM"
 
     # Create Claude wrapper (Bash for Git Bash)
     CLAUDE_WRAPPER_BASH="${WIN_BIN_DIR}/keyking-claude"
@@ -576,7 +604,6 @@ export OPENAI_API_KEY="${OPENAI_API_KEY:-$KEYKING_CODEX_API_KEY}"
 export CODEX_API_KEY="${CODEX_API_KEY:-$KEYKING_CODEX_API_KEY}"
 export OPENAI_BASE_URL="${OPENAI_BASE_URL:-$KEYKING_CODEX_BASE_URL}"
 
-
 echo "👑 Routing Codex through KeyKing..."
 exec codex \
     -c 'model="gpt-4o"' \
@@ -622,21 +649,11 @@ if (-not (Get-Command codex -ErrorAction SilentlyContinue)) {
     exit 1
 }
 
-if (-not $env:KEYKING_CODEX_API_KEY) {
-    $env:KEYKING_CODEX_API_KEY = "kk-zero-config"
-}
-if (-not $env:KEYKING_CODEX_BASE_URL) {
-    $env:KEYKING_CODEX_BASE_URL = "http://127.0.0.1:8787/v1"
-}
-if (-not $env:OPENAI_API_KEY) {
-    $env:OPENAI_API_KEY = $env:KEYKING_CODEX_API_KEY
-}
-if (-not $env:CODEX_API_KEY) {
-    $env:CODEX_API_KEY = $env:KEYKING_CODEX_API_KEY
-}
-if (-not $env:OPENAI_BASE_URL) {
-    $env:OPENAI_BASE_URL = $env:KEYKING_CODEX_BASE_URL
-}
+if (-not $env:KEYKING_CODEX_API_KEY) { $env:KEYKING_CODEX_API_KEY = "kk-zero-config" }
+if (-not $env:KEYKING_CODEX_BASE_URL) { $env:KEYKING_CODEX_BASE_URL = "http://127.0.0.1:8787/v1" }
+$env:OPENAI_API_KEY = $env:KEYKING_CODEX_API_KEY
+$env:CODEX_API_KEY = $env:KEYKING_CODEX_API_KEY
+$env:OPENAI_BASE_URL = $env:KEYKING_CODEX_BASE_URL
 
 $providerOverride = "model_providers.keyking={name='KeyKing',base_url='$env:KEYKING_CODEX_BASE_URL',env_key='KEYKING_CODEX_API_KEY',wire_api='responses',requires_openai_auth=false,supports_websockets=false}"
 Write-Host "👑 Routing Codex through KeyKing..."
@@ -648,6 +665,59 @@ Write-Host "👑 Routing Codex through KeyKing..."
 exit $LASTEXITCODE
 EOF
     cp "$TMP_DIR/keyking-codex.ps1" "$CODEX_WRAPPER_PS1"
+
+    # Create Aider wrapper (Bash for Git Bash)
+    AIDER_WRAPPER_BASH="${WIN_BIN_DIR}/keyking-aider"
+    cat << 'EOF' > "$TMP_DIR/keyking-aider"
+#!/usr/bin/env bash
+set -euo pipefail
+
+if ! command -v aider >/dev/null 2>&1; then
+    echo "Aider CLI not found. Install it first: pip install aider-chat" >&2
+    exit 1
+fi
+
+export OPENAI_API_KEY="${OPENAI_API_KEY:-kk-zero-config}"
+export OPENAI_BASE_URL="${OPENAI_BASE_URL:-http://127.0.0.1:8787/v1}"
+
+echo "👑 Routing Aider through KeyKing (http://127.0.0.1:8787/v1)..."
+exec aider --openai-api-base "$OPENAI_BASE_URL" --openai-api-key "$OPENAI_API_KEY" "$@"
+EOF
+    cp "$TMP_DIR/keyking-aider" "$AIDER_WRAPPER_BASH"
+    chmod +x "$AIDER_WRAPPER_BASH"
+
+    # Create Aider wrapper (CMD for command prompt)
+    AIDER_WRAPPER_CMD="${WIN_BIN_DIR}/keyking-aider.cmd"
+    cat << 'EOF' > "$TMP_DIR/keyking-aider.cmd"
+@echo off
+setlocal
+where aider >nul 2>nul
+if %ERRORLEVEL% neq 0 (
+    echo Aider CLI not found. Install it first: pip install aider-chat
+    exit /b 1
+)
+if "%OPENAI_API_KEY%"=="" set OPENAI_API_KEY=kk-zero-config
+if "%OPENAI_BASE_URL%"=="" set OPENAI_BASE_URL=http://127.0.0.1:8787/v1
+echo [KeyKing] Routing Aider through the local gateway...
+aider --openai-api-base %OPENAI_BASE_URL% --openai-api-key %OPENAI_API_KEY% %*
+set EXIT_CODE=%ERRORLEVEL%
+endlocal & exit /b %EXIT_CODE%
+EOF
+    cp "$TMP_DIR/keyking-aider.cmd" "$AIDER_WRAPPER_CMD"
+
+    # Create Aider wrapper (PS1 for PowerShell)
+    AIDER_WRAPPER_PS1="${WIN_BIN_DIR}/keyking-aider.ps1"
+    cat << 'EOF' > "$TMP_DIR/keyking-aider.ps1"
+if (-not (Get-Command aider -ErrorAction SilentlyContinue)) {
+    Write-Error "Aider CLI not found. Install it first: pip install aider-chat"
+    exit 1
+}
+$env:OPENAI_API_KEY = "kk-zero-config"
+$env:OPENAI_BASE_URL = "http://127.0.0.1:8787/v1"
+Write-Host "👑 Routing Aider through KeyKing..."
+aider --openai-api-base $env:OPENAI_BASE_URL --openai-api-key $env:OPENAI_API_KEY @args
+EOF
+    cp "$TMP_DIR/keyking-aider.ps1" "$AIDER_WRAPPER_PS1"
 
     # Create OpenCode wrapper (Bash for Git Bash)
     OPENCODE_WRAPPER_BASH="${WIN_BIN_DIR}/keyking-opencode"
@@ -713,46 +783,20 @@ if (-not (Get-Command opencode -ErrorAction SilentlyContinue)) {
     exit 1
 }
 
-if (-not $env:KEYKING_OPENCODE_API_KEY) {
-    $env:KEYKING_OPENCODE_API_KEY = "kk-zero-config"
-}
-if (-not $env:KEYKING_OPENCODE_BASE_URL) {
-    $env:KEYKING_OPENCODE_BASE_URL = "http://127.0.0.1:8787/v1"
-}
-if (-not $env:OPENAI_API_KEY) {
-    $env:OPENAI_API_KEY = $env:KEYKING_OPENCODE_API_KEY
-}
-if (-not $env:OPENAI_BASE_URL) {
-    $env:OPENAI_BASE_URL = $env:KEYKING_OPENCODE_BASE_URL
-}
-if (-not $env:ANTHROPIC_API_KEY) {
-    $env:ANTHROPIC_API_KEY = $env:KEYKING_OPENCODE_API_KEY
-}
-if (-not $env:ANTHROPIC_BASE_URL) {
-    $env:ANTHROPIC_BASE_URL = "http://127.0.0.1:8787"
-}
-if (-not $env:OPENCODE_API_KEY) {
-    $env:OPENCODE_API_KEY = $env:KEYKING_OPENCODE_API_KEY
-}
-if (-not $env:OPENCODE_BASE_URL) {
-    $env:OPENCODE_BASE_URL = $env:KEYKING_OPENCODE_BASE_URL
-}
+if (-not $env:KEYKING_OPENCODE_API_KEY) { $env:KEYKING_OPENCODE_API_KEY = "kk-zero-config" }
+if (-not $env:KEYKING_OPENCODE_BASE_URL) { $env:KEYKING_OPENCODE_BASE_URL = "http://127.0.0.1:8787/v1" }
+$env:OPENAI_API_KEY = $env:KEYKING_OPENCODE_API_KEY
+$env:OPENAI_BASE_URL = $env:KEYKING_OPENCODE_BASE_URL
+$env:ANTHROPIC_API_KEY = $env:KEYKING_OPENCODE_API_KEY
+$env:ANTHROPIC_BASE_URL = "http://127.0.0.1:8787"
+$env:OPENCODE_API_KEY = $env:KEYKING_OPENCODE_API_KEY
+$env:OPENCODE_BASE_URL = $env:KEYKING_OPENCODE_BASE_URL
 
 Write-Host "👑 Routing OpenCode through KeyKing..."
 & opencode @args
 exit $LASTEXITCODE
 EOF
     cp "$TMP_DIR/keyking-opencode.ps1" "$OPENCODE_WRAPPER_PS1"
-
-    # Create keyking Node CLI shim
-    KEYKING_CLI_SHIM="${WIN_BIN_DIR}/keyking.cmd"
-    cat << 'EOF' > "$TMP_DIR/keyking.cmd"
-@echo off
-node "%~dp0keyking" %*
-EOF
-    cp "$TMP_DIR/keyking.cmd" "$KEYKING_CLI_SHIM"
-
-    (curl -fsSL "https://keyking.ledgion.in/keyking" -o "$WIN_BIN_DIR/keyking" 2>/dev/null) || true
 
     (sleep 0.5) &
     spinner "Copying binary and creating CLI wrappers in ${BR_YELLOW}${WIN_BIN_DIR}${RESET}" $!
@@ -769,8 +813,18 @@ else
         TARGET_BIN_DIR="$USER_BIN"
     fi
 
+    # Check for macOS .app bundle
+    EXTRACTED_APP=$(find "$TMP_DIR" -maxdepth 3 -name "*.app" -type d 2>/dev/null | head -1)
+    if [ -n "$EXTRACTED_APP" ] && [ "$OS" = "darwin" ]; then
+        MAC_APP_DIR="/Applications"
+        [ ! -w "$MAC_APP_DIR" ] && MAC_APP_DIR="$HOME/Applications"
+        mkdir -p "$MAC_APP_DIR" 2>/dev/null || true
+        cp -R "$EXTRACTED_APP" "$MAC_APP_DIR/Key King.app" 2>/dev/null || sudo cp -R "$EXTRACTED_APP" "$MAC_APP_DIR/Key King.app" 2>/dev/null || true
+        xattr -cr "$MAC_APP_DIR/Key King.app" 2>/dev/null || true
+    fi
+
     # Find the extracted desktop binary from the archive
-    EXTRACTED_DESKTOP=$(find "$TMP_DIR" -maxdepth 2 -type f \( -name "keyking" -o -name "keyking-desktop" -o -name "keyking-desktop-extracted" -o -name "Key King" \) | head -1)
+    EXTRACTED_DESKTOP=$(find "$TMP_DIR" -maxdepth 4 -type f \( -name "keyking" -o -name "keyking-desktop" -o -name "keyking-desktop-extracted" -o -name "Key King" \) 2>/dev/null | head -1)
 
     if [ -n "$EXTRACTED_DESKTOP" ] && [ -f "$EXTRACTED_DESKTOP" ]; then
         DESKTOP_PATH="${TARGET_BIN_DIR}/keyking-desktop"
@@ -780,6 +834,9 @@ else
             sudo cp "$EXTRACTED_DESKTOP" "$DESKTOP_PATH"
         fi
         chmod +x "$DESKTOP_PATH" 2>/dev/null || sudo chmod +x "$DESKTOP_PATH"
+        if [ "$OS" = "darwin" ]; then
+            xattr -cr "$DESKTOP_PATH" 2>/dev/null || true
+        fi
         (sleep 0.2) &
         spinner "Installed KeyKing Desktop application to ${BR_YELLOW}${DESKTOP_PATH}${RESET}" $!
 
@@ -995,7 +1052,11 @@ echo -e "  ${BR_YELLOW}█${RESET}  ${BR_WHITE}Installation Summary${RESET}     
 echo -e "  ${BR_YELLOW}██████████████████████████████████████████████████████████████${RESET}"
 printf "  ${BR_YELLOW}█${RESET}  ${CIRCLE} ${BR_YELLOW}Version${RESET}     ${BR_CYAN}%-41s${RESET}${BR_YELLOW}█${RESET}\n" "v${VERSION}"
 printf "  ${BR_YELLOW}█${RESET}  ${CIRCLE} ${BR_YELLOW}CLI Hub${RESET}     ${BR_CYAN}%-41s${RESET}${BR_YELLOW}█${RESET}\n" "${RESOLVED_PATH}"
-printf "  ${BR_YELLOW}█${RESET}  ${CIRCLE} ${BR_YELLOW}Desktop App${RESET} ${BR_CYAN}%-41s${RESET}${BR_YELLOW}█${RESET}\n" "$(which keyking-desktop 2>/dev/null || echo "$TARGET_BIN_DIR/keyking-desktop")"
+if [ "$OS" = "windows" ]; then
+    printf "  ${BR_YELLOW}█${RESET}  ${CIRCLE} ${BR_YELLOW}Desktop App${RESET} ${BR_CYAN}%-41s${RESET}${BR_YELLOW}█${RESET}\n" "$WIN_BIN_DIR/keyking-desktop.exe"
+else
+    printf "  ${BR_YELLOW}█${RESET}  ${CIRCLE} ${BR_YELLOW}Desktop App${RESET} ${BR_CYAN}%-41s${RESET}${BR_YELLOW}█${RESET}\n" "$(which keyking-desktop 2>/dev/null || echo "$TARGET_BIN_DIR/keyking-desktop")"
+fi
 printf "  ${BR_YELLOW}█${RESET}  ${CIRCLE} ${BR_YELLOW}Config${RESET}      ${BR_CYAN}%-41s${RESET}${BR_YELLOW}█${RESET}\n" "${CONFIG_DIR}/config.json"
 printf "  ${BR_YELLOW}█${RESET}  ${CIRCLE} ${BR_YELLOW}Proxy Port${RESET}  ${BR_CYAN}%-41s${RESET}${BR_YELLOW}█${RESET}\n" "8787"
 echo -e "  ${BR_YELLOW}██████████████████████████████████████████████████████████████${RESET}"
@@ -1042,10 +1103,20 @@ echo ""
 sleep 0.5
 
 LAUNCHED=false
-DESKTOP_EXE="$(which keyking-desktop 2>/dev/null || echo "${TARGET_BIN_DIR:-/usr/local/bin}/keyking-desktop")"
-if [ -x "$DESKTOP_EXE" ]; then
-    nohup "$DESKTOP_EXE" >/dev/null 2>&1 &
+if [ "$OS" = "windows" ]; then
+    if [ -x "$WIN_BIN_DIR/keyking-desktop.exe" ]; then
+        "$WIN_BIN_DIR/keyking-desktop.exe" &
+        LAUNCHED=true
+    fi
+elif [ "$OS" = "darwin" ]; then
+    open -a "Key King" 2>/dev/null || nohup "${TARGET_BIN_DIR:-/usr/local/bin}/keyking-desktop" >/dev/null 2>&1 &
     LAUNCHED=true
+else
+    DESKTOP_EXE="$(which keyking-desktop 2>/dev/null || echo "${TARGET_BIN_DIR:-/usr/local/bin}/keyking-desktop")"
+    if [ -x "$DESKTOP_EXE" ]; then
+        nohup "$DESKTOP_EXE" >/dev/null 2>&1 &
+        LAUNCHED=true
+    fi
 fi
 
 # Poll up to 4 seconds to verify proxy readiness
@@ -1067,4 +1138,5 @@ fi
 echo ""
 echo -e "  ${BR_YELLOW}👑 Long live the King! 👑${RESET}"
 echo ""
+
 

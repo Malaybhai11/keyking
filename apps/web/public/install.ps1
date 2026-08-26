@@ -193,6 +193,7 @@ try {
     $version = $release.tag_name
     Write-Status "ok" "Found release $version"
 
+    # Search for setup.exe installer first, then portable zip, then raw .exe
     $asset = $release.assets | Where-Object {
         $_.name -match "setup\.exe$" -and $_.name -match "(x64|amd64)"
     } | Select-Object -First 1
@@ -200,30 +201,53 @@ try {
         $asset = $release.assets | Where-Object { $_.name -match "setup\.exe$" } | Select-Object -First 1
     }
     if (-not $asset) {
+        $asset = $release.assets | Where-Object { $_.name -match "windows.*(x64|amd64).*\.zip$" } | Select-Object -First 1
+    }
+    if (-not $asset) {
+        $asset = $release.assets | Where-Object { $_.name -match "\.zip$" -and $_.name -notmatch "darwin|linux|macos" } | Select-Object -First 1
+    }
+    if (-not $asset) {
         $asset = $release.assets | Where-Object { $_.name -match "\.exe$" -and $_.name -notmatch "debug" } | Select-Object -First 1
     }
-    if (-not $asset) { throw "No Windows installer was found in release $version." }
+    if (-not $asset) { throw "No Windows installer or package was found in release $version." }
 
     Write-Status "info" "Asset: $($asset.name)"
     Write-Joke
     $installerFile = Join-Path $TempDir $asset.name
     Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $installerFile -UseBasicParsing -Headers $headers
-    if (-not (Test-Path $installerFile)) { throw "The release download did not produce an installer file." }
+    if (-not (Test-Path $installerFile)) { throw "The release download did not produce a file." }
     $sizeMb = [Math]::Round((Get-Item $installerFile).Length / 1MB, 2)
     Write-Status "ok" "Downloaded $sizeMb MB"
 
     Write-Step 4 6 "Install desktop application"
-    Write-Status "info" "Starting installer; Windows may show a UAC prompt"
-    $process = Start-Process -FilePath $installerFile -ArgumentList "/S" -Wait -PassThru
-    if ($process.ExitCode -ne 0) {
-        Write-Status "warn" "Installer returned exit code $($process.ExitCode)"
+    $appExe = $null
+
+    if ($asset.name -match "\.zip$") {
+        Write-Status "info" "Extracting portable Windows archive..."
+        $extractDir = Join-Path $TempDir "extracted"
+        Expand-Archive -Path $installerFile -DestinationPath $extractDir -Force
+        $foundExe = Get-ChildItem -Path $extractDir -Filter "*.exe" -Recurse | Select-Object -First 1
+        if ($foundExe) {
+            $destExe = Join-Path $CliDir "keyking-desktop.exe"
+            Copy-Item -Path $foundExe.FullName -Destination $destExe -Force
+            $appExe = $destExe
+            Write-Status "ok" "Installed KeyKing Desktop binary: $destExe"
+        }
     } else {
-        Write-Status "ok" "Desktop application installed"
+        Write-Status "info" "Starting installer; Windows may show a UAC prompt"
+        $process = Start-Process -FilePath $installerFile -ArgumentList "/S" -Wait -PassThru
+        if ($process.ExitCode -ne 0) {
+            Write-Status "warn" "Installer returned exit code $($process.ExitCode)"
+        } else {
+            Write-Status "ok" "Desktop application installed"
+        }
     }
     Show-ProgressBar "Waiting for registration" 18
 
     Write-Step 5 6 "Register CLI integrations"
     $possiblePaths = @(
+        Join-Path $CliDir "keyking-desktop.exe",
+        Join-Path $CliDir "keyking.exe",
         "$env:LOCALAPPDATA\$Product\Key King.exe",
         "$env:LOCALAPPDATA\Key King\Key King.exe",
         "$env:LOCALAPPDATA\Programs\$Product\Key King.exe",
@@ -236,14 +260,23 @@ try {
         "$env:PROGRAMFILES\keyking\keyking.exe"
     )
 
-    $appExe = $null
-    for ($attempt = 1; $attempt -le 8; $attempt++) {
-        $appExe = $possiblePaths | Where-Object { Test-Path $_ } | Select-Object -First 1
-        if ($appExe) { break }
-        Write-Host ("`r  Searching for desktop app... {0}/8" -f $attempt) -NoNewline -ForegroundColor Yellow
-        Start-Sleep -Seconds 2
+    if (-not $appExe -or -not (Test-Path $appExe)) {
+        for ($attempt = 1; $attempt -le 8; $attempt++) {
+            $appExe = $possiblePaths | Where-Object { Test-Path $_ } | Select-Object -First 1
+            if ($appExe) { break }
+            Write-Host ("`r  Searching for desktop app... {0}/8" -f $attempt) -NoNewline -ForegroundColor Yellow
+            Start-Sleep -Seconds 2
+        }
+        Write-Host ""
     }
-    Write-Host ""
+
+    # Ensure keyking-desktop.exe exists in CliDir for keyking dev command
+    if ($appExe -and (Test-Path $appExe)) {
+        $cliDesktopExe = Join-Path $CliDir "keyking-desktop.exe"
+        if ($appExe -ne $cliDesktopExe) {
+            Copy-Item -Path $appExe -Destination $cliDesktopExe -Force -ErrorAction SilentlyContinue
+        }
+    }
 
     $keykingShim = Join-Path $CliDir "keyking.cmd"
     $keykingPs1 = Join-Path $CliDir "keyking.ps1"
@@ -266,6 +299,7 @@ exit $LASTEXITCODE
 '@ | Set-Content -Path $keykingPs1 -Encoding ASCII
     Write-Status "ok" "Created keyking workspace CLI hub"
 
+    # Claude wrappers
     $claudeCmd = Join-Path $CliDir "keyking-claude.cmd"
     @'
 @echo off
@@ -286,8 +320,24 @@ claude --settings "{\"env\":{\"CLAUDE_CODE_USE_BEDROCK\":\"0\",\"CLAUDE_CODE_USE
 set EXIT_CODE=%ERRORLEVEL%
 endlocal & exit /b %EXIT_CODE%
 '@ | Set-Content -Path $claudeCmd -Encoding ASCII
+
+    $claudePs1 = Join-Path $CliDir "keyking-claude.ps1"
+    @'
+if (-not (Get-Command claude -ErrorAction SilentlyContinue)) {
+    Write-Error "Claude Code CLI not found. Install it first: npm install -g @anthropic-ai/claude-code"
+    exit 1
+}
+$env:ANTHROPIC_BASE_URL="http://127.0.0.1:8787"
+$env:ANTHROPIC_API_KEY="kk-zero-config"
+Remove-Item env:AWS_PROFILE -ErrorAction SilentlyContinue
+Remove-Item env:AWS_ACCESS_KEY_ID -ErrorAction SilentlyContinue
+Remove-Item env:AWS_REGION -ErrorAction SilentlyContinue
+Write-Host "👑 Routing Claude Code through KeyKing..."
+claude --settings '{"env":{"CLAUDE_CODE_USE_BEDROCK":"0","CLAUDE_CODE_USE_VERTEX":"0"}}' $args
+'@ | Set-Content -Path $claudePs1 -Encoding ASCII
     Write-Status "ok" "Created keyking-claude command"
 
+    # Aider wrappers
     $aiderCmd = Join-Path $CliDir "keyking-aider.cmd"
     @'
 @echo off
@@ -305,8 +355,21 @@ aider --openai-api-base %OPENAI_BASE_URL% --openai-api-key %OPENAI_API_KEY% %*
 set EXIT_CODE=%ERRORLEVEL%
 endlocal & exit /b %EXIT_CODE%
 '@ | Set-Content -Path $aiderCmd -Encoding ASCII
+
+    $aiderPs1 = Join-Path $CliDir "keyking-aider.ps1"
+    @'
+if (-not (Get-Command aider -ErrorAction SilentlyContinue)) {
+    Write-Error "Aider CLI not found. Install it first: pip install aider-chat"
+    exit 1
+}
+$env:OPENAI_API_KEY = "kk-zero-config"
+$env:OPENAI_BASE_URL = "http://127.0.0.1:8787/v1"
+Write-Host "👑 Routing Aider through KeyKing..."
+aider --openai-api-base $env:OPENAI_BASE_URL --openai-api-key $env:OPENAI_API_KEY @args
+'@ | Set-Content -Path $aiderPs1 -Encoding ASCII
     Write-Status "ok" "Created keyking-aider command"
 
+    # Codex wrappers
     $codexCmd = Join-Path $CliDir "keyking-codex.cmd"
     @'
 @echo off
@@ -327,8 +390,27 @@ codex -c "model='gpt-4o'" -c "model_provider='keyking'" -c "model_providers.keyk
 set EXIT_CODE=%ERRORLEVEL%
 endlocal & exit /b %EXIT_CODE%
 '@ | Set-Content -Path $codexCmd -Encoding ASCII
+
+    $codexPs1 = Join-Path $CliDir "keyking-codex.ps1"
+    @'
+$ErrorActionPreference = "Stop"
+if (-not (Get-Command codex -ErrorAction SilentlyContinue)) {
+    Write-Error "Codex CLI not found. Install it first: npm install -g @openai/codex"
+    exit 1
+}
+if (-not $env:KEYKING_CODEX_API_KEY) { $env:KEYKING_CODEX_API_KEY = "kk-zero-config" }
+if (-not $env:KEYKING_CODEX_BASE_URL) { $env:KEYKING_CODEX_BASE_URL = "http://127.0.0.1:8787/v1" }
+$env:OPENAI_API_KEY = $env:KEYKING_CODEX_API_KEY
+$env:CODEX_API_KEY = $env:KEYKING_CODEX_API_KEY
+$env:OPENAI_BASE_URL = $env:KEYKING_CODEX_BASE_URL
+$providerOverride = "model_providers.keyking={name='KeyKing',base_url='$env:KEYKING_CODEX_BASE_URL',env_key='KEYKING_CODEX_API_KEY',wire_api='responses',requires_openai_auth=false,supports_websockets=false}"
+Write-Host "👑 Routing Codex through KeyKing..."
+& codex -c "model='gpt-4o'" -c "model_provider='keyking'" -c $providerOverride @args
+exit $LASTEXITCODE
+'@ | Set-Content -Path $codexPs1 -Encoding ASCII
     Write-Status "ok" "Created keyking-codex command"
 
+    # OpenCode wrappers
     $opencodeCmd = Join-Path $CliDir "keyking-opencode.cmd"
     @'
 @echo off
@@ -352,9 +434,27 @@ opencode %*
 set EXIT_CODE=%ERRORLEVEL%
 endlocal & exit /b %EXIT_CODE%
 '@ | Set-Content -Path $opencodeCmd -Encoding ASCII
-    Write-Status "ok" "Created keyking-opencode command"
 
-    Get-ChildItem -Path $CliDir -Filter "*.ps1" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+    $opencodePs1 = Join-Path $CliDir "keyking-opencode.ps1"
+    @'
+$ErrorActionPreference = "Stop"
+if (-not (Get-Command opencode -ErrorAction SilentlyContinue)) {
+    Write-Error "OpenCode CLI not found. Install it first: npm install -g opencode-ai"
+    exit 1
+}
+if (-not $env:KEYKING_OPENCODE_API_KEY) { $env:KEYKING_OPENCODE_API_KEY = "kk-zero-config" }
+if (-not $env:KEYKING_OPENCODE_BASE_URL) { $env:KEYKING_OPENCODE_BASE_URL = "http://127.0.0.1:8787/v1" }
+$env:OPENAI_API_KEY = $env:KEYKING_OPENCODE_API_KEY
+$env:OPENAI_BASE_URL = $env:KEYKING_OPENCODE_BASE_URL
+$env:ANTHROPIC_API_KEY = $env:KEYKING_OPENCODE_API_KEY
+$env:ANTHROPIC_BASE_URL = "http://127.0.0.1:8787"
+$env:OPENCODE_API_KEY = $env:KEYKING_OPENCODE_API_KEY
+$env:OPENCODE_BASE_URL = $env:KEYKING_OPENCODE_BASE_URL
+Write-Host "👑 Routing OpenCode through KeyKing..."
+& opencode @args
+exit $LASTEXITCODE
+'@ | Set-Content -Path $opencodePs1 -Encoding ASCII
+    Write-Status "ok" "Created keyking-opencode command"
 
     $userPath = [Environment]::GetEnvironmentVariable("PATH", "User")
     $pathEntries = if ($userPath) { $userPath -split ";" | Where-Object { $_ } } else { @() }
@@ -383,19 +483,35 @@ endlocal & exit /b %EXIT_CODE%
     Write-Host "  | QUICK START                                              |" -ForegroundColor Yellow
     Write-Host "  +----------------------------------------------------------+" -ForegroundColor Yellow
     Write-Host "  | Start local gateway : keyking dev                        |" -ForegroundColor Cyan
+    Write-Host "  | Workspace hub       : keyking                            |" -ForegroundColor Cyan
     Write-Host "  | Use Claude Code     : keyking-claude                     |" -ForegroundColor Cyan
     Write-Host "  | Use Codex           : keyking-codex                      |" -ForegroundColor Cyan
     Write-Host "  | Use OpenCode        : keyking-opencode                   |" -ForegroundColor Cyan
+    Write-Host "  | Use Aider           : keyking-aider                      |" -ForegroundColor Cyan
     Write-Host "  | Local endpoint      : http://127.0.0.1:8787/v1           |" -ForegroundColor Cyan
     Write-Host "  +----------------------------------------------------------+" -ForegroundColor Yellow
     Write-Host ""
     Write-Status "info" "If a command is not found, open a new terminal window"
 
-    if ($appExe) {
+    if ($appExe -and (Test-Path $appExe)) {
         Start-Process -FilePath $appExe
-        Write-Status "ok" "KeyKing AI launched"
+        Write-Status "ok" "KeyKing AI launched ($appExe)"
     } else {
-        Write-Status "info" "Launch KeyKing AI from the Start Menu"
+        Write-Status "info" "Run 'keyking dev' to launch the Desktop App and Local Gateway"
+    }
+
+    # Verify proxy readiness
+    $proxyOnline = $false
+    for ($i = 1; $i -le 12; $i++) {
+        try {
+            $resp = Invoke-WebRequest -Uri "http://127.0.0.1:8787/v1/models" -UseBasicParsing -TimeoutSec 1 -ErrorAction SilentlyContinue
+            if ($resp.StatusCode -eq 200) { $proxyOnline = $true; break }
+        } catch {}
+        Start-Sleep -Milliseconds 350
+    }
+
+    if ($proxyOnline) {
+        Write-Status "ok" "KeyKing Local Proxy is ONLINE at http://127.0.0.1:8787"
     }
 
     Write-Host ""
@@ -413,3 +529,4 @@ endlocal & exit /b %EXIT_CODE%
     Write-Host ""
     exit 1
 }
+
