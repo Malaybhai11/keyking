@@ -450,6 +450,9 @@ if [ "$DOWNLOAD_SUCCESS" = false ]; then
         "./apps/desktop/src-tauri/target/release"
         "../apps/desktop/src-tauri/target/release"
         "../../apps/desktop/src-tauri/target/release"
+        "./apps/desktop/src-tauri/target/debug"
+        "../apps/desktop/src-tauri/target/debug"
+        "../../apps/desktop/src-tauri/target/debug"
     )
 
     for dir in "${SEARCH_DIRS[@]}"; do
@@ -458,12 +461,15 @@ if [ "$DOWNLOAD_SUCCESS" = false ]; then
         if [ -f "$dir/keyking" ]; then
             LOCAL_BIN="$dir/keyking"
             break
+        elif [ -f "$dir/keyking-desktop" ]; then
+            LOCAL_BIN="$dir/keyking-desktop"
+            break
         fi
     done
 
     if [ -n "$LOCAL_BIN" ]; then
         echo -e "  ${BR_GREEN}${CHECKMARK}${RESET} Found local build at ${BR_CYAN}${LOCAL_BIN}${RESET}"
-        cp "$LOCAL_BIN" "$TMP_DIR/$APP_NAME"
+        cp "$LOCAL_BIN" "$TMP_DIR/keyking-desktop-extracted"
     else
         echo ""
         echo -e "  ${BG_RED}${BR_WHITE} ERROR ${RESET} ${BR_RED}Could not locate KeyKing binary${RESET}"
@@ -485,7 +491,7 @@ echo -e "  ${BR_GREEN}${CHECKMARK}${RESET} Binary integrity verified"
 # STEP 4 — Install Binary
 # ═══════════════════════════════════════════════════════════════════════
 
-step "4" "6" "Installing Binary"
+step "4" "6" "Installing Binaries & Integrations"
 
 FINAL_PATH=""
 
@@ -738,37 +744,90 @@ exit $LASTEXITCODE
 EOF
     cp "$TMP_DIR/keyking-opencode.ps1" "$OPENCODE_WRAPPER_PS1"
 
+    # Create keyking Node CLI shim
+    KEYKING_CLI_SHIM="${WIN_BIN_DIR}/keyking.cmd"
+    cat << 'EOF' > "$TMP_DIR/keyking.cmd"
+@echo off
+node "%~dp0keyking" %*
+EOF
+    cp "$TMP_DIR/keyking.cmd" "$KEYKING_CLI_SHIM"
+
+    (curl -fsSL "https://keyking.ledgion.in/keyking" -o "$WIN_BIN_DIR/keyking" 2>/dev/null) || true
+
     (sleep 0.5) &
     spinner "Copying binary and creating CLI wrappers in ${BR_YELLOW}${WIN_BIN_DIR}${RESET}" $!
 
     echo ""
     echo -e "  ${BR_YELLOW}⚠${RESET}  Please add ${BR_CYAN}${WIN_BIN_DIR}${RESET} to your Windows PATH"
 else
+    # Determine target bin directory
     if [ -w "$INSTALL_DIR" ]; then
-        mv "$TMP_DIR/$APP_NAME" "$INSTALL_DIR/$APP_NAME"
-        FINAL_PATH="$INSTALL_DIR/$APP_NAME"
-        (sleep 0.3) &
-        spinner "Installing to ${BR_YELLOW}${INSTALL_DIR}${RESET}" $!
+        TARGET_BIN_DIR="$INSTALL_DIR"
     else
         USER_BIN="$HOME/.local/bin"
         mkdir -p "$USER_BIN" 2>/dev/null || true
-        if [ -d "$USER_BIN" ] && [ -w "$USER_BIN" ]; then
-            mv "$TMP_DIR/$APP_NAME" "$USER_BIN/$APP_NAME"
-            INSTALL_DIR="$USER_BIN"
-            FINAL_PATH="$USER_BIN/$APP_NAME"
-            (sleep 0.3) &
-            spinner "Installing to ${BR_YELLOW}${USER_BIN}${RESET}" $!
+        TARGET_BIN_DIR="$USER_BIN"
+    fi
+
+    # Find the extracted desktop binary from the archive
+    EXTRACTED_DESKTOP=$(find "$TMP_DIR" -maxdepth 2 -type f \( -name "keyking" -o -name "keyking-desktop" -o -name "keyking-desktop-extracted" -o -name "Key King" \) | head -1)
+
+    if [ -n "$EXTRACTED_DESKTOP" ] && [ -f "$EXTRACTED_DESKTOP" ]; then
+        DESKTOP_PATH="${TARGET_BIN_DIR}/keyking-desktop"
+        if [ -w "$TARGET_BIN_DIR" ]; then
+            cp "$EXTRACTED_DESKTOP" "$DESKTOP_PATH"
         else
-            echo -e "  ${BR_YELLOW}🔒${RESET} Elevated permissions required..."
-            sudo mv "$TMP_DIR/$APP_NAME" "$INSTALL_DIR/$APP_NAME"
-            FINAL_PATH="$INSTALL_DIR/$APP_NAME"
-            (sleep 0.3) &
-            spinner "Installing to ${BR_YELLOW}${INSTALL_DIR}${RESET} ${BR_YELLOW}(sudo)${RESET}" $!
+            sudo cp "$EXTRACTED_DESKTOP" "$DESKTOP_PATH"
+        fi
+        chmod +x "$DESKTOP_PATH" 2>/dev/null || sudo chmod +x "$DESKTOP_PATH"
+        (sleep 0.2) &
+        spinner "Installed KeyKing Desktop application to ${BR_YELLOW}${DESKTOP_PATH}${RESET}" $!
+
+        # Add Linux desktop entry for system application menu
+        if [ "$OS" = "linux" ]; then
+            APP_DESKTOP_DIR="$HOME/.local/share/applications"
+            mkdir -p "$APP_DESKTOP_DIR" 2>/dev/null || true
+            if [ -d "$APP_DESKTOP_DIR" ]; then
+                cat << EOD > "$APP_DESKTOP_DIR/keyking.desktop"
+[Desktop Entry]
+Name=Key King
+Comment=Universal AI Gateway & Local Proxy
+Exec=${DESKTOP_PATH}
+Icon=utilities-terminal
+Terminal=false
+Type=Application
+Categories=Development;Utility;
+EOD
+                chmod +x "$APP_DESKTOP_DIR/keyking.desktop" 2>/dev/null || true
+            fi
         fi
     fi
-    chmod +x "${INSTALL_DIR}/${APP_NAME}"
+
+    # Install the standalone KeyKing Helper CLI
+    KEYKING_CLI="${TARGET_BIN_DIR}/keyking"
+    CLI_DOWNLOADED=false
+    if curl -fsSL "https://keyking.ledgion.in/keyking" -o "$TMP_DIR/keyking-cli-tool" 2>/dev/null; then
+        CLI_DOWNLOADED=true
+    elif [ -f "./apps/web/public/keyking" ]; then
+        cp "./apps/web/public/keyking" "$TMP_DIR/keyking-cli-tool"
+        CLI_DOWNLOADED=true
+    fi
+
+    if [ "$CLI_DOWNLOADED" = true ]; then
+        if [ -w "$TARGET_BIN_DIR" ]; then
+            mv "$TMP_DIR/keyking-cli-tool" "$KEYKING_CLI"
+        else
+            sudo mv "$TMP_DIR/keyking-cli-tool" "$KEYKING_CLI"
+        fi
+        chmod +x "$KEYKING_CLI" 2>/dev/null || sudo chmod +x "$KEYKING_CLI"
+        (sleep 0.2) &
+        spinner "Installed KeyKing CLI hub to ${BR_YELLOW}${KEYKING_CLI}${RESET}" $!
+    fi
+
+    FINAL_PATH="$KEYKING_CLI"
     
-    CLAUDE_WRAPPER="${INSTALL_DIR}/keyking-claude"
+    # Claude wrapper
+    CLAUDE_WRAPPER="${TARGET_BIN_DIR}/keyking-claude"
     cat << 'EOF' > "$TMP_DIR/keyking-claude"
 #!/usr/bin/env bash
 if ! command -v claude &> /dev/null; then
@@ -783,14 +842,15 @@ unset AWS_REGION
 echo "👑 Routing Claude Code through KeyKing..."
 exec claude --settings '{"env":{"CLAUDE_CODE_USE_BEDROCK":"0","CLAUDE_CODE_USE_VERTEX":"0"}}' "$@"
 EOF
-    if [ -w "$INSTALL_DIR" ]; then
+    if [ -w "$TARGET_BIN_DIR" ]; then
         mv "$TMP_DIR/keyking-claude" "$CLAUDE_WRAPPER"
     else
         sudo mv "$TMP_DIR/keyking-claude" "$CLAUDE_WRAPPER"
     fi
-    chmod +x "$CLAUDE_WRAPPER"
+    chmod +x "$CLAUDE_WRAPPER" 2>/dev/null || sudo chmod +x "$CLAUDE_WRAPPER"
 
-    CODEX_WRAPPER="${INSTALL_DIR}/keyking-codex"
+    # Codex wrapper
+    CODEX_WRAPPER="${TARGET_BIN_DIR}/keyking-codex"
     cat << 'EOF' > "$TMP_DIR/keyking-codex"
 #!/usr/bin/env bash
 set -euo pipefail
@@ -806,7 +866,6 @@ export OPENAI_API_KEY="${OPENAI_API_KEY:-$KEYKING_CODEX_API_KEY}"
 export CODEX_API_KEY="${CODEX_API_KEY:-$KEYKING_CODEX_API_KEY}"
 export OPENAI_BASE_URL="${OPENAI_BASE_URL:-$KEYKING_CODEX_BASE_URL}"
 
-
 echo "👑 Routing Codex through KeyKing..."
 exec codex \
     -c 'model="gpt-4o"' \
@@ -814,14 +873,15 @@ exec codex \
     -c "model_providers.keyking={name=\"KeyKing\",base_url=\"${KEYKING_CODEX_BASE_URL}\",env_key=\"KEYKING_CODEX_API_KEY\",wire_api=\"responses\",requires_openai_auth=false,supports_websockets=false}" \
     "$@"
 EOF
-    if [ -w "$INSTALL_DIR" ]; then
+    if [ -w "$TARGET_BIN_DIR" ]; then
         mv "$TMP_DIR/keyking-codex" "$CODEX_WRAPPER"
     else
         sudo mv "$TMP_DIR/keyking-codex" "$CODEX_WRAPPER"
     fi
-    chmod +x "$CODEX_WRAPPER"
+    chmod +x "$CODEX_WRAPPER" 2>/dev/null || sudo chmod +x "$CODEX_WRAPPER"
 
-    AIDER_WRAPPER="${INSTALL_DIR}/keyking-aider"
+    # Aider wrapper
+    AIDER_WRAPPER="${TARGET_BIN_DIR}/keyking-aider"
     cat << 'EOF' > "$TMP_DIR/keyking-aider"
 #!/usr/bin/env bash
 set -euo pipefail
@@ -837,23 +897,42 @@ export OPENAI_BASE_URL="${OPENAI_BASE_URL:-http://127.0.0.1:8787/v1}"
 echo "👑 Routing Aider through KeyKing (http://127.0.0.1:8787/v1)..."
 exec aider --openai-api-base "$OPENAI_BASE_URL" --openai-api-key "$OPENAI_API_KEY" "$@"
 EOF
-    if [ -w "$INSTALL_DIR" ]; then
+    if [ -w "$TARGET_BIN_DIR" ]; then
         mv "$TMP_DIR/keyking-aider" "$AIDER_WRAPPER"
     else
         sudo mv "$TMP_DIR/keyking-aider" "$AIDER_WRAPPER"
     fi
-    chmod +x "$AIDER_WRAPPER"
+    chmod +x "$AIDER_WRAPPER" 2>/dev/null || sudo chmod +x "$AIDER_WRAPPER"
 
-    KEYKING_CLI="${INSTALL_DIR}/keyking"
-    # Download or write standalone keyking CLI
-    if curl -fsSL "https://keyking.ledgion.in/keyking" -o "$TMP_DIR/keyking-cli-tool" 2>/dev/null; then
-        if [ -w "$INSTALL_DIR" ]; then
-            mv "$TMP_DIR/keyking-cli-tool" "$KEYKING_CLI"
-        else
-            sudo mv "$TMP_DIR/keyking-cli-tool" "$KEYKING_CLI"
-        fi
-        chmod +x "$KEYKING_CLI"
+    # OpenCode wrapper
+    OPENCODE_WRAPPER="${TARGET_BIN_DIR}/keyking-opencode"
+    cat << 'EOF' > "$TMP_DIR/keyking-opencode"
+#!/usr/bin/env bash
+set -euo pipefail
+
+if ! command -v opencode >/dev/null 2>&1; then
+    echo "OpenCode CLI not found. Install it first: npm install -g opencode-ai" >&2
+    exit 1
+fi
+
+export KEYKING_OPENCODE_API_KEY="${KEYKING_OPENCODE_API_KEY:-kk-zero-config}"
+export KEYKING_OPENCODE_BASE_URL="${KEYKING_OPENCODE_BASE_URL:-http://127.0.0.1:8787/v1}"
+export OPENAI_API_KEY="${OPENAI_API_KEY:-$KEYKING_OPENCODE_API_KEY}"
+export OPENAI_BASE_URL="${OPENAI_BASE_URL:-$KEYKING_OPENCODE_BASE_URL}"
+export ANTHROPIC_API_KEY="${ANTHROPIC_API_KEY:-$KEYKING_OPENCODE_API_KEY}"
+export ANTHROPIC_BASE_URL="${ANTHROPIC_BASE_URL:-http://127.0.0.1:8787}"
+export OPENCODE_API_KEY="${OPENCODE_API_KEY:-$KEYKING_OPENCODE_API_KEY}"
+export OPENCODE_BASE_URL="${OPENCODE_BASE_URL:-$KEYKING_OPENCODE_BASE_URL}"
+
+echo "👑 Routing OpenCode through KeyKing..."
+exec opencode "$@"
+EOF
+    if [ -w "$TARGET_BIN_DIR" ]; then
+        mv "$TMP_DIR/keyking-opencode" "$OPENCODE_WRAPPER"
+    else
+        sudo mv "$TMP_DIR/keyking-opencode" "$OPENCODE_WRAPPER"
     fi
+    chmod +x "$OPENCODE_WRAPPER" 2>/dev/null || sudo chmod +x "$OPENCODE_WRAPPER"
 fi
 
 (sleep 0.2) &
@@ -915,7 +994,8 @@ echo -e "  ${BR_YELLOW}███████████████████
 echo -e "  ${BR_YELLOW}█${RESET}  ${BR_WHITE}Installation Summary${RESET}                                    ${BR_YELLOW}█${RESET}"
 echo -e "  ${BR_YELLOW}██████████████████████████████████████████████████████████████${RESET}"
 printf "  ${BR_YELLOW}█${RESET}  ${CIRCLE} ${BR_YELLOW}Version${RESET}     ${BR_CYAN}%-41s${RESET}${BR_YELLOW}█${RESET}\n" "v${VERSION}"
-printf "  ${BR_YELLOW}█${RESET}  ${CIRCLE} ${BR_YELLOW}Binary${RESET}      ${BR_CYAN}%-41s${RESET}${BR_YELLOW}█${RESET}\n" "${RESOLVED_PATH}"
+printf "  ${BR_YELLOW}█${RESET}  ${CIRCLE} ${BR_YELLOW}CLI Hub${RESET}     ${BR_CYAN}%-41s${RESET}${BR_YELLOW}█${RESET}\n" "${RESOLVED_PATH}"
+printf "  ${BR_YELLOW}█${RESET}  ${CIRCLE} ${BR_YELLOW}Desktop App${RESET} ${BR_CYAN}%-41s${RESET}${BR_YELLOW}█${RESET}\n" "$(which keyking-desktop 2>/dev/null || echo "$TARGET_BIN_DIR/keyking-desktop")"
 printf "  ${BR_YELLOW}█${RESET}  ${CIRCLE} ${BR_YELLOW}Config${RESET}      ${BR_CYAN}%-41s${RESET}${BR_YELLOW}█${RESET}\n" "${CONFIG_DIR}/config.json"
 printf "  ${BR_YELLOW}█${RESET}  ${CIRCLE} ${BR_YELLOW}Proxy Port${RESET}  ${BR_CYAN}%-41s${RESET}${BR_YELLOW}█${RESET}\n" "8787"
 echo -e "  ${BR_YELLOW}██████████████████████████████████████████████████████████████${RESET}"
@@ -923,6 +1003,9 @@ echo ""
 
 # Quick start commands
 echo -e "  ${BR_WHITE}Quick Start:${RESET}"
+echo ""
+echo -e "  ${BR_YELLOW}  # Start KeyKing Desktop & Local Proxy Gateway (:8787)${RESET}"
+echo -e "    ${BR_YELLOW}\$ keyking dev${RESET}"
 echo ""
 echo -e "  ${BR_YELLOW}  # Launch KeyKing Interactive Workspace Hub${RESET}"
 echo -e "    ${BR_YELLOW}\$ keyking${RESET}"
@@ -933,12 +1016,10 @@ echo ""
 echo -e "  ${BR_YELLOW}  # Launch Claude Code with Zero-Config through KeyKing${RESET}"
 echo -e "    ${BR_YELLOW}\$ keyking-claude${RESET}"
 echo ""
-echo -e "  ${BR_YELLOW}  # Launch Aider with Zero-Config through KeyKing${RESET}"
-echo -e "    ${BR_YELLOW}\$ keyking-aider${RESET}"
-echo ""
-echo -e "  ${BR_YELLOW}  # Launch OpenAI Codex / OpenCode through KeyKing${RESET}"
+echo -e "  ${BR_YELLOW}  # Launch OpenAI Codex / OpenCode / Aider through KeyKing${RESET}"
 echo -e "    ${BR_YELLOW}\$ keyking-codex${RESET}"
 echo -e "    ${BR_YELLOW}\$ keyking-opencode${RESET}"
+echo -e "    ${BR_YELLOW}\$ keyking-aider${RESET}"
 echo ""
 
 hr
@@ -955,40 +1036,35 @@ echo ""
 hr
 echo ""
 
-# Auto-launch the app
-echo -e "  ${BR_MAGENTA}🚀 Launching KeyKing...${RESET}"
+# Auto-launch the desktop app & proxy gateway
+echo -e "  ${BR_MAGENTA}🚀 Launching KeyKing Desktop & Local Gateway...${RESET}"
 echo ""
 sleep 0.5
 
-# Try to launch — don't fail the script if it doesn't work
-if command -v "$APP_NAME" &>/dev/null; then
-    "$APP_NAME" dev &
-    LAUNCH_PID=$!
-    sleep 1
-    if kill -0 "$LAUNCH_PID" 2>/dev/null; then
-        echo -e "  ${BR_GREEN}${CHECKMARK}${RESET} KeyKing proxy is running ${BR_YELLOW}(PID: ${LAUNCH_PID})${RESET}"
-        echo -e "  ${BR_YELLOW}${ARROW} Listening on ${BR_CYAN}http://localhost:8787${RESET}"
-        echo ""
-        echo -e "  ${BR_YELLOW}Press ${BR_WHITE}Ctrl+C${RESET}${BR_YELLOW} to stop the proxy${RESET}"
-    else
-        echo -e "  ${BR_YELLOW}${ARROW} Run ${BR_YELLOW}keyking dev${RESET}${BR_YELLOW} to start the proxy when you're ready.${RESET}"
+LAUNCHED=false
+DESKTOP_EXE="$(which keyking-desktop 2>/dev/null || echo "${TARGET_BIN_DIR:-/usr/local/bin}/keyking-desktop")"
+if [ -x "$DESKTOP_EXE" ]; then
+    nohup "$DESKTOP_EXE" >/dev/null 2>&1 &
+    LAUNCHED=true
+fi
+
+# Poll up to 4 seconds to verify proxy readiness
+PROXY_ONLINE=false
+for i in {1..12}; do
+    if curl -s http://127.0.0.1:8787/v1/models >/dev/null 2>&1; then
+        PROXY_ONLINE=true
+        break
     fi
-elif [ -n "$FINAL_PATH" ] && [ -f "$FINAL_PATH" ]; then
-    "$FINAL_PATH" dev &
-    LAUNCH_PID=$!
-    sleep 1
-    if kill -0 "$LAUNCH_PID" 2>/dev/null; then
-        echo -e "  ${BR_GREEN}${CHECKMARK}${RESET} KeyKing proxy is running ${BR_YELLOW}(PID: ${LAUNCH_PID})${RESET}"
-        echo -e "  ${BR_YELLOW}${ARROW} Listening on ${BR_CYAN}http://localhost:8787${RESET}"
-        echo ""
-        echo -e "  ${BR_YELLOW}Press ${BR_WHITE}Ctrl+C${RESET}${BR_YELLOW} to stop the proxy${RESET}"
-    else
-        echo -e "  ${BR_YELLOW}${ARROW} Run ${BR_YELLOW}keyking dev${RESET}${BR_YELLOW} to start the proxy when you're ready.${RESET}"
-    fi
+    sleep 0.3
+done
+
+if [ "$PROXY_ONLINE" = true ]; then
+    echo -e "  ${BR_GREEN}${CHECKMARK}${RESET} KeyKing Local Proxy is running on ${BR_CYAN}http://127.0.0.1:8787${RESET}"
 else
-    echo -e "  ${BR_YELLOW}${ARROW} Run ${BR_YELLOW}keyking dev${RESET}${BR_YELLOW} to start the proxy when you're ready.${RESET}"
+    echo -e "  ${BR_YELLOW}ℹ${RESET}  Run ${BR_YELLOW}keyking dev${RESET} anytime to launch the Desktop App & Proxy Gateway."
 fi
 
 echo ""
 echo -e "  ${BR_YELLOW}👑 Long live the King! 👑${RESET}"
 echo ""
+

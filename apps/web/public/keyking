@@ -172,6 +172,67 @@ async function checkProxyHealth() {
   });
 }
 
+function findDesktopBinary() {
+  const home = os.homedir();
+  const possiblePaths = [
+    path.join(home, ".local", "bin", "keyking-desktop"),
+    "/usr/local/bin/keyking-desktop",
+    "/usr/bin/keyking-desktop",
+    path.join(home, "AppData", "Local", "Programs", "Key King", "Key King.exe"),
+    path.join(home, "AppData", "Local", "keyking", "bin", "keyking.exe"),
+    "/Applications/Key King.app/Contents/MacOS/Key King",
+    path.resolve("apps/desktop/src-tauri/target/release/keyking"),
+    path.resolve("apps/desktop/src-tauri/target/debug/keyking"),
+  ];
+
+  for (const p of possiblePaths) {
+    if (fs.existsSync(p)) return p;
+  }
+
+  try {
+    const cmd = process.platform === "win32" ? "where keyking-desktop" : "which keyking-desktop";
+    const found = execSync(cmd, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    if (found && fs.existsSync(found)) return found;
+  } catch {}
+
+  return null;
+}
+
+async function startGateway(detached = true) {
+  const health = await checkProxyHealth();
+  if (health.online) {
+    logSuccess(`KeyKing Local Proxy is already ONLINE at http://127.0.0.1:8787 (${health.modelsCount} models ready)`);
+    return true;
+  }
+
+  const desktopBin = findDesktopBinary();
+  if (!desktopBin) {
+    logError("Could not find KeyKing Desktop application binary (keyking-desktop).");
+    logInfo("Please install or reinstall KeyKing: curl -fsSL https://keyking.ledgion.in/install.sh | bash");
+    return false;
+  }
+
+  logInfo(`Launching KeyKing Desktop & Local Proxy (${desktopBin})...`);
+  const child = spawn(desktopBin, [], {
+    detached: true,
+    stdio: "ignore"
+  });
+  child.unref();
+
+  for (let i = 0; i < 20; i++) {
+    await new Promise(r => setTimeout(r, 250));
+    const h = await checkProxyHealth();
+    if (h.online) {
+      logSuccess(`KeyKing Local Proxy is now ONLINE at http://127.0.0.1:8787 (${h.modelsCount} models ready)`);
+      return true;
+    }
+  }
+
+  logWarn("KeyKing Desktop was launched, but proxy port 8787 is still initializing. Check the desktop app window.");
+  return false;
+}
+
+
 // ── Context Engine ──
 function detectTechStack(projectDir) {
   const stack = [];
@@ -381,6 +442,11 @@ async function main() {
     process.exit(0);
   }
 
+  if (command === "dev" || command === "start" || command === "app" || command === "desktop") {
+    await startGateway(true);
+    return;
+  }
+
   let project = findProjectForPath(process.cwd());
 
   if (command === "claude") {
@@ -421,7 +487,7 @@ async function main() {
         health.models.forEach(m => console.log(`  • ${C.brightCyan}${m}${C.reset}`));
       }
     } else {
-      logWarn("KeyKing Local Proxy is OFFLINE. Start the KeyKing Desktop app.");
+      logWarn("KeyKing Local Proxy is OFFLINE. Start with: keyking dev");
     }
     return;
   }
@@ -444,7 +510,7 @@ async function main() {
   console.log(`  ${C.brightYellow}[2]${C.reset} 📁 ${C.bold}Register / Switch Workspace${C.reset} ${C.dim}(Central Zero-Footprint Registry)${C.reset}`);
   console.log(`  ${C.brightCyan}[3]${C.reset} 🧠 ${C.bold}View Synthesized Priming Context${C.reset} ${C.dim}(In-memory scan)${C.reset}`);
   console.log(`  ${C.brightMagenta}[4]${C.reset} 📜 ${C.bold}Manage Project Artifacts & Plans${C.reset}`);
-  console.log(`  ${C.brightWhite}[5]${C.reset} ⚡ ${C.bold}Check KeyKing Proxy Health & Quotas${C.reset}`);
+  console.log(`  ${C.brightWhite}[5]${C.reset} ⚡ ${C.bold}Start / Check KeyKing Local Proxy & Desktop App${C.reset}`);
   console.log(`  ${C.dim}[6] ❌ Exit${C.reset}\n`);
 
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
@@ -492,9 +558,13 @@ async function main() {
         break;
       }
       case "5": {
-        checkProxyHealth().then(h => {
-          if (h.online) logSuccess(`Proxy ONLINE at http://127.0.0.1:8787 (${h.modelsCount} models)`);
-          else logWarn("Proxy OFFLINE. Open KeyKing Desktop app.");
+        checkProxyHealth().then(async h => {
+          if (h.online) {
+            logSuccess(`Proxy ONLINE at http://127.0.0.1:8787 (${h.modelsCount} models)`);
+          } else {
+            logWarn("Proxy is OFFLINE. Starting KeyKing Desktop & Proxy Gateway...");
+            await startGateway(true);
+          }
         });
         break;
       }
@@ -517,6 +587,7 @@ Zero-Footprint Workspace Hub & AI Coding Harness Manager
 
 ${C.bold}USAGE:${C.reset}
   keyking                     Launch interactive workspace TUI
+  keyking dev                 Start KeyKing Desktop App & Local Gateway (:8787)
   keyking init [name]         Register workspace in central store
   keyking run [task]          Launch default harness with primed context
   keyking claude [args...]    Launch Claude Code routed through KeyKing

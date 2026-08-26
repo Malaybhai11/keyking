@@ -4,7 +4,7 @@ import readline from "node:readline";
 import path from "node:path";
 import fs from "node:fs";
 import { banner, box, logSuccess, logInfo, logWarn, logError, C } from "./ui.js";
-import { checkProxyHealth } from "./proxy.js";
+import { checkProxyHealth, startGateway } from "./proxy.js";
 import { listProjects, findProjectForPath, registerProject, deleteProject } from "./project.js";
 import { synthesizeContext, detectTechStack } from "./context.js";
 import { listProjectArtifacts, saveArtifact, deleteArtifact } from "./artifacts.js";
@@ -21,6 +21,11 @@ export async function main(args = process.argv.slice(2)) {
   if (command === "--help" || command === "-h") {
     printHelp();
     process.exit(0);
+  }
+
+  if (command === "dev" || command === "start" || command === "app" || command === "desktop") {
+    await startGateway(true);
+    return;
   }
 
   let project = findProjectForPath(process.cwd());
@@ -63,7 +68,7 @@ export async function main(args = process.argv.slice(2)) {
         health.models.forEach(m => console.log(`  • ${C.brightCyan}${m}${C.reset}`));
       }
     } else {
-      logWarn("KeyKing Local Proxy is OFFLINE. Start the KeyKing desktop app or proxy daemon.");
+      logWarn("KeyKing Local Proxy is OFFLINE. Start with: keyking dev");
     }
     return;
   }
@@ -90,7 +95,7 @@ async function runInteractiveMenu() {
   console.log(`  ${C.brightYellow}[2]${C.reset} 📁 ${C.bold}Register / Switch Workspace${C.reset} ${C.dim}(Central Zero-Footprint Registry)${C.reset}`);
   console.log(`  ${C.brightCyan}[3]${C.reset} 🧠 ${C.bold}View Synthesized Priming Context${C.reset} ${C.dim}(In-memory scan)${C.reset}`);
   console.log(`  ${C.brightMagenta}[4]${C.reset} 📜 ${C.bold}Manage Project Artifacts & Plans${C.reset}`);
-  console.log(`  ${C.brightWhite}[5]${C.reset} ⚡ ${C.bold}Check KeyKing Proxy Health & Quotas${C.reset}`);
+  console.log(`  ${C.brightWhite}[5]${C.reset} ⚡ ${C.bold}Start / Check KeyKing Local Proxy & Desktop App${C.reset}`);
   console.log(`  ${C.dim}[6] ❌ Exit${C.reset}\n`);
 
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
@@ -134,8 +139,12 @@ async function runInteractiveMenu() {
       }
       case "5": {
         const h = await checkProxyHealth();
-        if (h.online) logSuccess(`Proxy is ONLINE at http://127.0.0.1:8787 (${h.modelsCount} models ready)`);
-        else logWarn("Proxy is OFFLINE. Start the KeyKing desktop app.");
+        if (h.online) {
+          logSuccess(`Proxy is ONLINE at http://127.0.0.1:8787 (${h.modelsCount} models ready)`);
+        } else {
+          logWarn("Proxy is OFFLINE. Starting KeyKing Desktop & Proxy Gateway...");
+          await startGateway(true);
+        }
         break;
       }
       case "6":
@@ -173,6 +182,7 @@ Zero-Footprint Workspace Hub & AI Coding Harness Manager
 
 ${C.bold}USAGE:${C.reset}
   keyking                     Launch interactive workspace TUI
+  keyking dev                 Start KeyKing Desktop App & Local Gateway (:8787)
   keyking init [name]         Register current project in KeyKing central store
   keyking run [task]          Launch default harness with primed context
   keyking claude [args...]    Launch Claude Code routed through KeyKing
@@ -186,3 +196,4 @@ ${C.bold}STORAGE LOCATION:${C.reset}
   ~/.local/share/com.keyking.desktop/projects.json (Zero project dotfiles)
 `);
 }
+
