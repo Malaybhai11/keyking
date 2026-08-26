@@ -53,7 +53,18 @@ fn main() {
             commands::get_session,
             commands::clear_session,
             commands::update_lease,
-            commands::check_lease
+            commands::check_lease,
+            commands::list_provider_catalog,
+            commands::list_projects,
+            commands::save_project,
+            commands::delete_project,
+            commands::list_project_artifacts,
+            commands::save_project_artifact,
+            commands::delete_project_artifact,
+            commands::scan_project_context,
+            commands::pick_folder,
+            commands::ai_review_and_distill_artifact,
+            commands::derive_codebase_context
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

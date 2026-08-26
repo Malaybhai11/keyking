@@ -365,8 +365,8 @@ console.log(response.choices[0].message.content);`
 
             <div className="flex flex-wrap gap-4 pt-1.5 font-display font-black text-[10px] uppercase tracking-wide text-neutral-600">
               <span className="flex items-center gap-1.5"><Check className="w-3.5 h-3.5 shrink-0 text-black" /> No Cloud Storage</span>
-              <span className="flex items-center gap-1.5"><Check className="w-3.5 h-3.5 shrink-0 text-black" /> Local Axum Proxy</span>
-              <span className="flex items-center gap-1.5"><Check className="w-3.5 h-3.5 shrink-0 text-black" /> 9+ Model Providers</span>
+              <span className="flex items-center gap-1.5"><Check className="w-3.5 h-3.5 shrink-0 text-black" /> Local Rust Proxy (1.2ms)</span>
+              <span className="flex items-center gap-1.5"><Check className="w-3.5 h-3.5 shrink-0 text-black" /> 255+ AI Providers</span>
             </div>
           </div>
 
@@ -520,10 +520,10 @@ console.log(response.choices[0].message.content);`
       <section id="catalog" className="max-w-7xl mx-auto px-4 md:px-8 py-16 border-t-[4px] border-black bg-[#ff2a85] text-white">
         <div className="text-center max-w-3xl mx-auto space-y-4 mb-12">
           <h2 className="font-display font-black text-3xl sm:text-5xl uppercase tracking-tight">
-            The Free Tier Catalog
+            The Universal AI Catalog
           </h2>
           <p className="text-sm font-medium">
-            Over 100+ free models across 16 providers. Mistral alone contributes ~1B; everything else is bonus. Get your keys below, drop them in KeyKing, and never pay for tokens again.
+            Over 255+ providers and 1,000+ models with zero-trust local routing. From massive free monthly tiers (Mistral, Gemini, Groq, Cerebras) to full aggregator gateways (BazaarLink, OpenRouter) and Claude Code relays (AgentRouter, Lumos). Drop in your keys and code seamlessly.
           </p>
         </div>
 
@@ -559,16 +559,16 @@ console.log(response.choices[0].message.content);`
       {/* CORE VALUE PILLARS SECTION */}
       <section id="features" className="max-w-7xl mx-auto px-4 md:px-8 py-16 border-t-[4px] border-black">
         
-        <div className="text-center max-w-2xl mx-auto space-y-4 mb-16">
+        <div className="text-center max-w-3xl mx-auto space-y-4 mb-16">
           <h2 className="font-display font-black text-3xl sm:text-5xl uppercase tracking-tight">
-            One Ecosystem, Four Powerful Workflows
+            One Gateway, Five Powerful Capabilities
           </h2>
           <p className="text-sm text-neutral-700 font-medium">
-            Whether you are vibe-coding locally, getting free AI APIs, running free Claude Code, or scaling a serverless app, KeyKing is the ultimate aggregator.
+            KeyKing v4.0.0 unites universal multi-provider local routing, AI codebase reverse-engineering, zero-bloat context distillation, and seamless agent interception under one unified local engine.
           </p>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-4 gap-8">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
           
           <NeoCard titleBar="LOCAL DEVELOPMENT" variant="green" hoverExpand shadowSize="md">
             <div className="space-y-3 flex-1 flex flex-col justify-between">
@@ -576,10 +576,36 @@ console.log(response.choices[0].message.content);`
                 <Terminal className="w-8 h-8 text-black" />
                 <h3 className="font-display font-extrabold text-lg uppercase tracking-tight leading-tight">Desktop Proxy</h3>
                 <p className="text-xs text-black/80 leading-relaxed font-medium">
-                  Ideal for "Vibe-coding". Run the KeyKing local proxy that binds to <code>localhost:8787</code>. Route your local AI assistants and scripts through the proxy to automatically securely attach credentials and balance limits without exposing your plaintext API keys in dotfiles.
+                  Ideal for vibe-coding. Run the high-performance Rust proxy binding to <code>localhost:8787</code>. Route Cursor, Claude Code, Aider, OpenCode, and local scripts with automated token telemetry and zero dotfile leaks.
                 </p>
               </div>
               <NeoBadge variant="dark" className="self-start mt-2">Localhost:8787</NeoBadge>
+            </div>
+          </NeoCard>
+
+          <NeoCard titleBar="AI CONTEXT MANAGER (BETA)" variant="yellow" hoverExpand shadowSize="md">
+            <div className="space-y-3 flex-1 flex flex-col justify-between">
+              <div className="space-y-2">
+                <Sparkles className="w-8 h-8 text-[#ff2a85]" />
+                <h3 className="font-display font-extrabold text-lg uppercase tracking-tight leading-tight">Codebase Reverse-Engineering</h3>
+                <p className="text-xs text-black/80 leading-relaxed font-medium">
+                  Zero documentation? KeyKing scans manifests, routes, and schemas to auto-derive high-density architecture specs. Auto-debloats dropped docs by priority to cut context bloat by up to 80% with zero repo dotfiles.
+                </p>
+              </div>
+              <NeoBadge variant="pink" className="self-start mt-2">Zero Repo Pollution</NeoBadge>
+            </div>
+          </NeoCard>
+
+          <NeoCard titleBar="UNIVERSAL AGENT LAUNCHER" variant="pink" hoverExpand shadowSize="md">
+            <div className="space-y-3 flex-1 flex flex-col justify-between">
+              <div className="space-y-2">
+                <Zap className="w-8 h-8 text-white" />
+                <h3 className="font-display font-extrabold text-lg uppercase tracking-tight leading-tight">Zero-Config Agent Wrappers</h3>
+                <p className="text-xs text-white/90 leading-relaxed font-medium">
+                  Run Claude Code, Aider, OpenCode, and Codex with one command: <code>keyking run</code> or <code>keyking-claude</code>. Pre-primed with distilled codebase context and routed through 255+ providers.
+                </p>
+              </div>
+              <NeoBadge variant="dark" className="self-start mt-2">Claude • Aider • OpenCode</NeoBadge>
             </div>
           </NeoCard>
 
@@ -589,36 +615,36 @@ console.log(response.choices[0].message.content);`
                 <Cpu className="w-8 h-8 text-black" />
                 <h3 className="font-display font-extrabold text-lg uppercase tracking-tight leading-tight">Serverless SDK</h3>
                 <p className="text-xs text-black/80 leading-relaxed font-medium">
-                  Deploy to production with zero friction using <code>@keyking/sdk</code>. Purpose-built for serverless environments (Vercel, AWS Lambda, Cloudflare Workers). It natively unpacks exported encrypted vaults in memory, providing secure multi-provider routing on the edge.
+                  Deploy to production using <code>@keyking/sdk</code>. Purpose-built for serverless environments (Vercel, AWS Lambda, Cloudflare Workers) to unpack encrypted vaults in memory with zero cloud lock-in.
                 </p>
               </div>
               <NeoBadge variant="dark" className="self-start mt-2">NPM SDK</NeoBadge>
             </div>
           </NeoCard>
 
-          <NeoCard titleBar="KEY MANAGEMENT" variant="yellow" hoverExpand shadowSize="md">
+          <NeoCard titleBar="KEY ENCRYPTION & VAULT" variant="light" hoverExpand shadowSize="md">
             <div className="space-y-3 flex-1 flex flex-col justify-between">
               <div className="space-y-2">
-                <Lock className="w-8 h-8 text-[#ff2a85]" />
-                <h3 className="font-display font-extrabold text-lg uppercase tracking-tight leading-tight">Desktop App Vault</h3>
+                <Lock className="w-8 h-8 text-black" />
+                <h3 className="font-display font-extrabold text-lg uppercase tracking-tight leading-tight">Hardware Derived Vault</h3>
                 <p className="text-xs text-black/80 leading-relaxed font-medium">
-                  Your mission control for credentials. Securely store and manage all your LLM API keys locally. Generate encrypted vault files that you can safely commit to your repository or bundle in your serverless deployments to be unpacked by the KeyKing SDK.
+                  Secure local credential management. Encrypts all your LLM provider API keys using hardware-derived AES-256-GCM + PBKDF2. Keys never touch third-party servers or telemetry collectors.
                 </p>
               </div>
-              <NeoBadge variant="dark" className="self-start mt-2">Zero-Trust AES-256</NeoBadge>
+              <NeoBadge variant="dark" className="self-start mt-2">AES-256-GCM</NeoBadge>
             </div>
           </NeoCard>
 
-          <NeoCard titleBar="CLAUDE CODE CLI" variant="pink" hoverExpand shadowSize="md">
+          <NeoCard titleBar="DYNAMIC FAILOVER" variant="green" hoverExpand shadowSize="md">
             <div className="space-y-3 flex-1 flex flex-col justify-between">
               <div className="space-y-2">
-                <Zap className="w-8 h-8 text-white" />
-                <h3 className="font-display font-extrabold text-lg uppercase tracking-tight leading-tight">Free Claude Code</h3>
-                <p className="text-xs text-white/90 leading-relaxed font-medium">
-                  Stop burning through Anthropic credits. Run the new Anthropic <code>claude-code</code> agentic CLI completely for free. Just type <code>keyking-claude</code> in your terminal and we automatically intercept the agent and route it through your aggregated free AI APIs.
+                <Activity className="w-8 h-8 text-black" />
+                <h3 className="font-display font-extrabold text-lg uppercase tracking-tight leading-tight">Priority Fallback Ladders</h3>
+                <p className="text-xs text-black/80 leading-relaxed font-medium">
+                  Automatic failovers across 255+ providers. If Anthropic or OpenAI returns a 429 rate limit, requests instantly cascade to DeepSeek, Mistral, Gemini, or Groq with zero broken connections.
                 </p>
               </div>
-              <NeoBadge variant="dark" className="self-start mt-2">Zero-Config Interceptor</NeoBadge>
+              <NeoBadge variant="dark" className="self-start mt-2">Zero Downtime</NeoBadge>
             </div>
           </NeoCard>
 

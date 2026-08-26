@@ -141,8 +141,11 @@ fn map_github_model(model: &str) -> String {
     }
 }
 
-fn provider_url(provider: &str) -> &'static str {
-    match provider {
+fn provider_url(provider: &str) -> String {
+    if let Some(entry) = crate::proxy::catalog::lookup(provider) {
+        return entry.base_url.clone();
+    }
+    let url = match provider {
         "Groq" => "https://api.groq.com/openai/v1/chat/completions",
         "Gemini" => "https://generativelanguage.googleapis.com/v1beta/openai",
         "Anthropic" => "https://api.anthropic.com/v1/messages",
@@ -167,7 +170,12 @@ fn provider_url(provider: &str) -> &'static str {
         "Chutes" => "https://llm.chutes.ai/v1",
         "OllamaCloud" => "https://ollama.com/v1",
         _ => "https://api.openai.com/v1/chat/completions",
-    }
+    };
+    url.to_string()
+}
+
+pub fn is_known_provider(provider: &str) -> bool {
+    KNOWN_PROVIDERS.contains(&provider) || crate::proxy::catalog::lookup(provider).is_some()
 }
 
 /// Every provider name with a dedicated endpoint in provider_url(). Used as a
@@ -282,24 +290,9 @@ fn normalize_system_messages(messages: &[serde_json::Value]) -> Vec<serde_json::
 pub fn sanitize_json_schema(schema: &mut serde_json::Value) {
     match schema {
         serde_json::Value::Object(obj) => {
-            // 1. Array type ["string", "null"] -> "string"
-            if let Some(types) = obj.get("type").and_then(|t| t.as_array()) {
-                let first_non_null = types.iter().find(|t| t.as_str() != Some("null"));
-                if let Some(valid_type) = first_non_null {
-                    obj.insert("type".to_string(), valid_type.clone());
-                } else {
-                    obj.insert("type".to_string(), serde_json::json!("string"));
-                }
-            } else if obj.get("type").and_then(|t| t.as_str()) == Some("null") {
-                obj.insert("type".to_string(), serde_json::json!("string"));
-            }
-
-            // 2. anyOf / oneOf / allOf
+            // 1. anyOf / oneOf / allOf - filter out {"type": "null"} and flatten single-element unions
             for key in ["anyOf", "oneOf", "allOf"] {
                 if let Some(arr) = obj.get_mut(key).and_then(|v| v.as_array_mut()) {
-                    for item in arr.iter_mut() {
-                        sanitize_json_schema(item);
-                    }
                     arr.retain(|item| {
                         if let Some(item_obj) = item.as_object() {
                             if item_obj.get("type").and_then(|t| t.as_str()) == Some("null") && item_obj.len() == 1 {
@@ -308,6 +301,9 @@ pub fn sanitize_json_schema(schema: &mut serde_json::Value) {
                         }
                         true
                     });
+                    for item in arr.iter_mut() {
+                        sanitize_json_schema(item);
+                    }
                     if arr.len() == 1 {
                         let single = arr.remove(0);
                         obj.remove(key);
@@ -322,6 +318,18 @@ pub fn sanitize_json_schema(schema: &mut serde_json::Value) {
                         obj.remove(key);
                     }
                 }
+            }
+
+            // 2. Array type ["string", "null"] -> "string"
+            if let Some(types) = obj.get("type").and_then(|t| t.as_array()) {
+                let first_non_null = types.iter().find(|t| t.as_str() != Some("null"));
+                if let Some(valid_type) = first_non_null {
+                    obj.insert("type".to_string(), valid_type.clone());
+                } else {
+                    obj.insert("type".to_string(), serde_json::json!("string"));
+                }
+            } else if obj.get("type").and_then(|t| t.as_str()) == Some("null") {
+                obj.insert("type".to_string(), serde_json::json!("string"));
             }
 
             // 3. properties
@@ -598,7 +606,25 @@ impl ProxyRouter {
                     }
                 }
             }
-        } else if let Some(obj) = body.as_object_mut() {
+        }
+
+        // Clamp max_tokens for providers with strict output limits (e.g. Inception maxOutputTokens: 50000)
+        if provider.eq_ignore_ascii_case("inception") {
+            if let Some(obj) = body.as_object_mut() {
+                if let Some(mt) = obj.get("max_tokens").and_then(|v| v.as_u64()) {
+                    if mt > 50000 {
+                        obj.insert("max_tokens".to_string(), serde_json::json!(50000));
+                    }
+                }
+                if let Some(mct) = obj.get("max_completion_tokens").and_then(|v| v.as_u64()) {
+                    if mct > 50000 {
+                        obj.insert("max_completion_tokens".to_string(), serde_json::json!(50000));
+                    }
+                }
+            }
+        }
+
+        if let Some(obj) = body.as_object_mut() {
             if let Some(tools) = obj.get_mut("tools").and_then(|t| t.as_array_mut()) {
                 for tool in tools {
                     if let Some(func) = tool.get_mut("function").and_then(|f| f.as_object_mut()) {
@@ -623,6 +649,19 @@ impl ProxyRouter {
             if let Some(tc) = req.extra.get("tool_choice") {
                 if tc == "required" || tc.is_object() {
                     req.extra.insert("tool_choice".to_string(), serde_json::json!("auto"));
+                }
+            }
+        }
+
+        if provider.eq_ignore_ascii_case("inception") {
+            if let Some(mt) = req.max_tokens {
+                if mt > 50000 {
+                    req.max_tokens = Some(50000);
+                }
+            }
+            if let Some(mct) = req.extra.get("max_completion_tokens").and_then(|v| v.as_u64()) {
+                if mct > 50000 {
+                    req.extra.insert("max_completion_tokens".to_string(), serde_json::json!(50000));
                 }
             }
         }
@@ -679,7 +718,7 @@ impl ProxyRouter {
         // Guard: never send a provider's key to the catch-all endpoint in
         // provider_url(). An unknown provider name would leak the credential to
         // the wrong host and get the key wrongly invalidated on the 401.
-        if !KNOWN_PROVIDERS.contains(&provider) {
+        if !is_known_provider(&provider) {
             return Err(UpstreamFailure::next_provider(format!("unknown provider '{}'", provider)));
         }
 
@@ -693,15 +732,17 @@ impl ProxyRouter {
 
         let base_url = provider_url(provider);
         let url = if base_url.ends_with("/chat/completions") || base_url.ends_with("/messages") {
-            base_url.to_string()
+            base_url.clone()
         } else {
             format!("{}/chat/completions", base_url)
         };
 
+        let is_anthropic_format = provider == "Anthropic" || provider == "Lumos" || crate::proxy::catalog::lookup(provider).map_or(false, |e| e.format == "claude");
+
         if is_stream {
-            if provider == "Anthropic" || provider == "Lumos" {
+            if is_anthropic_format {
                 // Fetch non-streaming Anthropic response and stream it as a single chunk
-                let ant_result = self.anthropic.chat_custom(&self.client, req, &plaintext, provider_url(provider)).await;
+                let ant_result = self.anthropic.chat_custom(&self.client, req, &plaintext, &provider_url(provider)).await;
                 match ant_result {
                     Ok(resp) => {
                         let latency = start.elapsed().as_millis() as u64;
@@ -889,10 +930,13 @@ impl ProxyRouter {
             // per-message fields.
             let sanitized_messages = sanitize_messages_for_provider(provider, &effective_req.messages);
             effective_req.messages = sanitized_messages;
-            let result = match provider {
-                "Groq" => self.groq.chat(&self.client, &effective_req, &plaintext).await,
-                "Anthropic" | "Lumos" => self.anthropic.chat_custom(&self.client, &effective_req, &plaintext, provider_url(provider)).await,
-                _ => self.openai.chat_custom(&self.client, &effective_req, &plaintext, &url).await,
+            let is_anthropic_format = provider == "Anthropic" || provider == "Lumos" || crate::proxy::catalog::lookup(provider).map_or(false, |e| e.format == "claude");
+            let result = if provider == "Groq" {
+                self.groq.chat(&self.client, &effective_req, &plaintext).await
+            } else if is_anthropic_format {
+                self.anthropic.chat_custom(&self.client, &effective_req, &plaintext, &provider_url(provider)).await
+            } else {
+                self.openai.chat_custom(&self.client, &effective_req, &plaintext, &url).await
             };
 
             match result {
@@ -1029,7 +1073,7 @@ impl ProxyRouter {
         for (provider, model) in &providers_to_try {
             // Guard: never send a provider's key to the catch-all endpoint in
             // provider_url() — that leaks the credential to the wrong host.
-            if !KNOWN_PROVIDERS.contains(&provider.as_str()) {
+            if !is_known_provider(provider.as_str()) {
                 failures.push(format!("{}:{} — skipped (unknown provider)", provider, model));
                 continue;
             }
@@ -1063,14 +1107,15 @@ impl ProxyRouter {
 
                 let base_url = provider_url(provider);
                 let url = if base_url.ends_with("/chat/completions") || base_url.ends_with("/messages") {
-                    base_url.to_string()
+                    base_url.clone()
                 } else {
                     format!("{}/chat/completions", base_url)
                 };
 
                 let effective_model = Self::effective_model_for(provider, model);
+                let is_anthropic_format = provider == "Anthropic" || provider == "Lumos" || crate::proxy::catalog::lookup(provider).map_or(false, |e| e.format == "claude");
 
-                let stream_req = if provider == "Anthropic" || provider == "Lumos" {
+                let stream_req = if is_anthropic_format {
                     // Use the model from routing rules, not the original request model
                     let mut override_req = req.clone();
                     override_req.model = effective_model.clone();
@@ -1115,12 +1160,31 @@ impl ProxyRouter {
                 };
 
                 let mut req_builder = self.client.post(&url);
-                if provider == "Anthropic" || provider == "Lumos" {
+                if is_anthropic_format {
                     req_builder = req_builder
                         .header("x-api-key", &plaintext)
+                        .header("Authorization", format!("Bearer {}", &plaintext))
                         .header("anthropic-version", "2023-06-01")
-                        .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
+                        .header("anthropic-beta", "claude-code-20250219,interleaved-thinking-2025-05-14,effort-2025-11-24")
+                        .header("anthropic-dangerous-direct-browser-access", "true")
+                        .header("x-app", "cli")
+                        .header("User-Agent", "claude-cli/2.1.219 (external, sdk-cli)")
                         .header("Content-Type", "application/json");
+                    if let Some(entry) = crate::proxy::catalog::lookup(provider) {
+                        for (k, v) in &entry.headers {
+                            req_builder = req_builder.header(k.as_str(), v.as_str());
+                        }
+                    }
+                } else if let Some(entry) = crate::proxy::catalog::lookup(provider) {
+                    let (h_name, h_val) = crate::proxy::catalog::auth_header(entry, &plaintext);
+                    req_builder = req_builder
+                        .header(h_name.as_str(), h_val)
+                        .header("Content-Type", "application/json")
+                        .header("HTTP-Referer", "https://keyking.ledgion.in")
+                        .header("X-Title", "KeyKing");
+                    for (k, v) in &entry.headers {
+                        req_builder = req_builder.header(k.as_str(), v.as_str());
+                    }
                 } else {
                     req_builder = req_builder
                         .header("Authorization", format!("Bearer {}", plaintext))
@@ -1235,14 +1299,28 @@ impl ProxyRouter {
                 Err(f) => attempts.push(format!("{}:{} — {}", primary_provider, req.model, f.summary)),
             }
 
-            // Fallback: try all other providers that have keys
-            for &provider in ALL_PROVIDERS {
-                if provider == primary_provider {
-                    continue;
+            // Fallback: try all other providers that have valid keys in vault
+            let vault_providers: Vec<String> = {
+                let vault = router.vault.vault.lock().await;
+                vault.list_keys().into_iter().filter(|k| k.is_valid).map(|k| k.provider).collect()
+            };
+            let mut tried = std::collections::HashSet::new();
+            tried.insert(primary_provider.to_string());
+            for provider in &vault_providers {
+                if tried.insert(provider.clone()) {
+                    match router.try_provider(provider, &req, is_stream, start).await {
+                        Ok(response) => return response,
+                        Err(f) => attempts.push(format!("{}:{} — {}", provider, req.model, f.summary)),
+                    }
                 }
-                match router.try_provider(provider, &req, is_stream, start).await {
-                    Ok(response) => return response,
-                    Err(f) => attempts.push(format!("{}:{} — {}", provider, req.model, f.summary)),
+            }
+            // Also try any legacy providers not yet tried
+            for &provider in ALL_PROVIDERS {
+                if tried.insert(provider.to_string()) {
+                    match router.try_provider(provider, &req, is_stream, start).await {
+                        Ok(response) => return response,
+                        Err(f) => attempts.push(format!("{}:{} — {}", provider, req.model, f.summary)),
+                    }
                 }
             }
         }
@@ -1258,7 +1336,7 @@ impl ProxyRouter {
         if !env_key.is_empty() {
             let base_url = provider_url(primary_provider);
             let url = if base_url.ends_with("/chat/completions") || base_url.ends_with("/messages") {
-                base_url.to_string()
+                base_url.clone()
             } else {
                 format!("{}/chat/completions", base_url)
             };
@@ -1430,7 +1508,7 @@ impl ProxyRouter {
 
 #[cfg(test)]
 mod tests {
-    use super::sanitize_messages_for_provider;
+    use super::*;
     use serde_json::json;
 
     #[test]
@@ -1520,5 +1598,20 @@ mod tests {
         assert_eq!(schema["properties"]["start_time"]["type"], "string");
         assert!(schema["properties"]["start_time"].get("anyOf").is_none());
         assert_eq!(schema["properties"]["status"]["type"], "string");
+    }
+
+    #[test]
+    fn clamps_inception_max_tokens_to_50000() {
+        let mut body = json!({
+            "model": "mercury-2",
+            "messages": [{"role": "user", "content": "hi"}],
+            "max_tokens": 64000,
+            "max_completion_tokens": 64000
+        });
+
+        ProxyRouter::sanitize_provider_body("inception", &mut body);
+
+        assert_eq!(body["max_tokens"], 50000);
+        assert_eq!(body["max_completion_tokens"], 50000);
     }
 }

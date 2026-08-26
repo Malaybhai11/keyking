@@ -1,0 +1,534 @@
+#!/usr/bin/env node
+
+// KeyKing Helper CLI — Standalone Executable (v4.0.0)
+// Zero-Footprint Centralized Workspace Hub & AI Harness Manager
+
+import readline from "node:readline";
+import path from "node:path";
+import fs from "node:fs";
+import os from "node:os";
+import http from "node:http";
+import { execSync, spawn } from "node:child_process";
+
+// ── UI Helpers ──
+const C = {
+  reset: "\x1b[0m",
+  bold: "\x1b[1m",
+  dim: "\x1b[2m",
+  black: "\x1b[30m",
+  red: "\x1b[31m",
+  green: "\x1b[32m",
+  yellow: "\x1b[33m",
+  blue: "\x1b[34m",
+  magenta: "\x1b[35m",
+  cyan: "\x1b[36m",
+  white: "\x1b[37m",
+  brightRed: "\x1b[91m",
+  brightGreen: "\x1b[92m",
+  brightYellow: "\x1b[93m",
+  brightBlue: "\x1b[94m",
+  brightMagenta: "\x1b[95m",
+  brightCyan: "\x1b[96m",
+  brightWhite: "\x1b[97m",
+  bgBlack: "\x1b[40m",
+  bgRed: "\x1b[41m",
+  bgGreen: "\x1b[42m",
+  bgYellow: "\x1b[43m",
+  bgBlue: "\x1b[44m",
+  bgMagenta: "\x1b[45m",
+  bgCyan: "\x1b[46m",
+  bgWhite: "\x1b[47m",
+};
+
+function banner(proxyOnline = false, activeProject = null) {
+  const statusBadge = proxyOnline 
+    ? `${C.bgGreen}${C.black}${C.bold} ● PROXY ONLINE :8787 ${C.reset}`
+    : `${C.bgRed}${C.brightWhite}${C.bold} ○ PROXY OFFLINE :8787 ${C.reset}`;
+
+  const projectInfo = activeProject
+    ? `${C.brightYellow}${C.bold}${activeProject.name}${C.reset} ${C.dim}(${activeProject.tech_stack || "General"})${C.reset}`
+    : `${C.dim}Auto-detecting from current folder${C.reset}`;
+
+  console.log(`
+${C.bold}${C.brightYellow}  👑  K E Y K I N G   H E L P E R   C L I  ${C.reset}  ${statusBadge}
+${C.dim}  ────────────────────────────────────────────────────────────────────────${C.reset}
+  ${C.bold}Active Project :${C.reset} ${projectInfo}
+  ${C.bold}Local Gateway  :${C.reset} ${C.brightCyan}http://127.0.0.1:8787${C.reset} ${C.dim}(255+ Providers Ready)${C.reset}
+  ${C.bold}Central Store  :${C.reset} ${C.dim}~/.local/share/com.keyking.desktop/projects.json (Zero Dotfiles)${C.reset}
+${C.dim}  ────────────────────────────────────────────────────────────────────────${C.reset}
+`);
+}
+
+function logSuccess(msg) { console.log(`  ${C.brightGreen}✔${C.reset} ${C.bold}${msg}${C.reset}`); }
+function logInfo(msg) { console.log(`  ${C.brightCyan}ℹ${C.reset} ${msg}`); }
+function logWarn(msg) { console.log(`  ${C.brightYellow}⚠${C.reset} ${C.yellow}${msg}${C.reset}`); }
+function logError(msg) { console.log(`  ${C.brightRed}✖${C.reset} ${C.brightRed}${msg}${C.reset}`); }
+
+// ── Central Storage Paths (com.keyking.desktop) ──
+function getCentralDataDir() {
+  const home = os.homedir();
+  if (process.platform === "win32") {
+    return path.join(process.env.APPDATA || path.join(home, "AppData", "Roaming"), "com.keyking.desktop");
+  } else if (process.platform === "darwin") {
+    return path.join(home, "Library", "Application Support", "com.keyking.desktop");
+  } else {
+    return path.join(process.env.XDG_DATA_HOME || path.join(home, ".local", "share"), "com.keyking.desktop");
+  }
+}
+
+function getProjectsFilePath() {
+  const dir = getCentralDataDir();
+  fs.mkdirSync(dir, { recursive: true });
+  return path.join(dir, "projects.json");
+}
+
+function getArtifactsFilePath() {
+  const dir = getCentralDataDir();
+  fs.mkdirSync(dir, { recursive: true });
+  return path.join(dir, "artifacts.json");
+}
+
+function listProjects() {
+  const file = getProjectsFilePath();
+  if (fs.existsSync(file)) {
+    try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return []; }
+  }
+  return [];
+}
+
+function findProjectForPath(targetPath = process.cwd()) {
+  const resolved = path.resolve(targetPath);
+  const projects = listProjects();
+  let bestMatch = null;
+  for (const p of projects) {
+    const pPath = path.resolve(p.path);
+    if (resolved === pPath) return p;
+    if (resolved.startsWith(pPath + path.sep)) {
+      if (!bestMatch || pPath.length > bestMatch.path.length) bestMatch = p;
+    }
+  }
+  return bestMatch;
+}
+
+function registerProject(targetDir = process.cwd(), name = null, harness = "claude") {
+  const resolvedDir = path.resolve(targetDir);
+  const projectName = name || path.basename(resolvedDir);
+  const stack = detectTechStack(resolvedDir);
+  const projects = listProjects();
+  const now = Math.floor(Date.now() / 1000);
+  const existingIdx = projects.findIndex(p => path.resolve(p.path) === resolvedDir);
+
+  const projectRecord = {
+    id: existingIdx >= 0 ? projects[existingIdx].id : "prj_" + Math.random().toString(36).substring(2, 10),
+    name: projectName,
+    path: resolvedDir,
+    tech_stack: stack,
+    default_harness: harness,
+    preferred_model: "claude-3-7-sonnet",
+    active_goal: "Building and optimizing application features with zero-trust local routing.",
+    created_at: existingIdx >= 0 ? projects[existingIdx].created_at : now,
+    updated_at: now
+  };
+
+  if (existingIdx >= 0) projects[existingIdx] = projectRecord;
+  else projects.push(projectRecord);
+
+  fs.writeFileSync(getProjectsFilePath(), JSON.stringify(projects, null, 2), "utf8");
+  return projectRecord;
+}
+
+function listProjectArtifacts(projectId) {
+  const file = getArtifactsFilePath();
+  if (fs.existsSync(file)) {
+    try {
+      const all = JSON.parse(fs.readFileSync(file, "utf8"));
+      return all.filter(a => a.project_id === projectId);
+    } catch { return []; }
+  }
+  return [];
+}
+
+// ── Proxy Client ──
+const PROXY_BASE_URL = process.env.KEYKING_PROXY_URL || "http://127.0.0.1:8787";
+
+async function checkProxyHealth() {
+  return new Promise((resolve) => {
+    const req = http.get(`${PROXY_BASE_URL}/v1/models`, { timeout: 1500 }, (res) => {
+      let data = "";
+      res.on("data", chunk => data += chunk);
+      res.on("end", () => {
+        try {
+          const json = JSON.parse(data);
+          resolve({
+            online: res.statusCode === 200,
+            modelsCount: Array.isArray(json.data) ? json.data.length : 0,
+            models: Array.isArray(json.data) ? json.data.slice(0, 10).map(m => m.id) : []
+          });
+        } catch { resolve({ online: res.statusCode === 200, modelsCount: 0, models: [] }); }
+      });
+    });
+    req.on("error", () => resolve({ online: false, modelsCount: 0, models: [] }));
+    req.on("timeout", () => { req.destroy(); resolve({ online: false, modelsCount: 0, models: [] }); });
+  });
+}
+
+// ── Context Engine ──
+function detectTechStack(projectDir) {
+  const stack = [];
+  if (fs.existsSync(path.join(projectDir, "package.json"))) {
+    try {
+      const pkg = JSON.parse(fs.readFileSync(path.join(projectDir, "package.json"), "utf8"));
+      stack.push(pkg.name ? `Node.js (${pkg.name})` : "Node.js");
+      if (pkg.dependencies?.next || pkg.devDependencies?.next) stack.push("Next.js");
+      if (pkg.dependencies?.react || pkg.devDependencies?.react) stack.push("React");
+      if (pkg.dependencies?.typescript || pkg.devDependencies?.typescript) stack.push("TypeScript");
+    } catch { stack.push("Node.js"); }
+  }
+  if (fs.existsSync(path.join(projectDir, "Cargo.toml"))) {
+    stack.push("Rust / Cargo");
+    if (fs.existsSync(path.join(projectDir, "src-tauri"))) stack.push("Tauri Desktop");
+  }
+  if (fs.existsSync(path.join(projectDir, "pyproject.toml")) || fs.existsSync(path.join(projectDir, "requirements.txt"))) stack.push("Python");
+  if (fs.existsSync(path.join(projectDir, "go.mod"))) stack.push("Go");
+  return stack.length > 0 ? stack.join(", ") : "General Codebase";
+}
+
+function getFileTreeSummary(projectDir, maxDepth = 2) {
+  const ignored = new Set(["node_modules", ".git", ".next", "dist", "target", "build", ".turbo", ".cache", ".gemini", "coverage", ".venv"]);
+  const tree = [];
+  function scan(dir, depth = 0) {
+    if (depth > maxDepth) return;
+    try {
+      const entries = fs.readdirSync(dir, { withFileTypes: true });
+      for (const entry of entries) {
+        if (ignored.has(entry.name) || entry.name.startsWith(".")) continue;
+        const rel = path.relative(projectDir, path.join(dir, entry.name));
+        if (entry.isDirectory()) {
+          tree.push(`📁 ${rel}/`);
+          scan(path.join(dir, entry.name), depth + 1);
+        } else {
+          tree.push(`📄 ${rel}`);
+        }
+      }
+    } catch {}
+  }
+  scan(projectDir, 0);
+  return tree.slice(0, 40).join("\n");
+}
+
+function getGitStatus(projectDir) {
+  try {
+    const branch = execSync("git rev-parse --abbrev-ref HEAD", { cwd: projectDir, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    const status = execSync("git status --short", { cwd: projectDir, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    return { branch, hasChanges: status.length > 0, modifiedFiles: status ? status.split("\n").slice(0, 10).join("\n") : "Clean working directory" };
+  } catch {
+    return { branch: "non-git", hasChanges: false, modifiedFiles: "Not a git repository" };
+  }
+}
+
+function synthesizeContext(projectDir, projectConfig = {}) {
+  const stack = detectTechStack(projectDir);
+  const git = getGitStatus(projectDir);
+  const fileTree = getFileTreeSummary(projectDir);
+  
+  let artifactsSummary = "No persistent artifacts.";
+  if (projectConfig?.id) {
+    const arts = listProjectArtifacts(projectConfig.id);
+    if (arts.length > 0) {
+      artifactsSummary = arts.map(a => `• **${a.title}** (${a.artifact_type}): ${a.content.slice(0, 100)}...`).join("\n");
+    }
+  }
+
+  return `# 👑 KeyKing Project Context: ${projectConfig.name || path.basename(projectDir)}
+
+> **Stack**: ${stack}
+> **Workspace**: \`${projectDir}\`
+> **Active Branch**: \`${git.branch}\`
+> **Primary Harness**: ${projectConfig.default_harness || "Claude Code"}
+> **Default Gateway**: \`http://127.0.0.1:8787\` (255+ Providers Ready)
+
+---
+
+## 🎯 Active Project Goal
+${projectConfig.active_goal || "Build, optimize, and maintain the codebase with zero-trust local LLM routing."}
+
+---
+
+## 📂 Codebase Layout
+\`\`\`
+${fileTree}
+\`\`\`
+
+---
+
+## 🌿 Recent Git Changes
+\`\`\`
+${git.modifiedFiles}
+\`\`\`
+
+---
+
+## 📜 KeyKing Stored Artifacts
+${artifactsSummary}
+`;
+}
+
+function buildKickoffPrompt(projectDir, projectConfig, task = "") {
+  const stack = detectTechStack(projectDir);
+  const goal = projectConfig?.active_goal || "Continue current development task";
+  const userTask = task.trim() ? `\n\n[USER DIRECTIVE]\n${task.trim()}` : "";
+
+  return `[KEYKING CONTEXT LOADED]
+Project: ${projectConfig?.name || path.basename(projectDir)} (${stack})
+Active Goal: ${goal}
+Local Gateway: http://127.0.0.1:8787 (255+ Providers Ready)${userTask}
+
+Ready to proceed.`;
+}
+
+// ── Harness Launcher ──
+function launchHarness(harnessName, projectDir, projectConfig, task = "", extraArgs = []) {
+  const env = {
+    ...process.env,
+    ANTHROPIC_BASE_URL: "http://127.0.0.1:8787",
+    ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY || "kk-zero-config",
+    OPENAI_BASE_URL: "http://127.0.0.1:8787/v1",
+    OPENAI_API_KEY: process.env.OPENAI_API_KEY || "kk-zero-config",
+    KEYKING_PROXY_URL: "http://127.0.0.1:8787",
+  };
+
+  delete env.AWS_PROFILE;
+  delete env.AWS_ACCESS_KEY_ID;
+  delete env.AWS_SECRET_ACCESS_KEY;
+  delete env.AWS_REGION;
+
+  const normalized = (harnessName || "claude").toLowerCase();
+
+  switch (normalized) {
+    case "claude":
+    case "claude-code": {
+      logInfo(`👑 Routing ${C.bold}Claude Code${C.reset} through KeyKing Gateway (http://127.0.0.1:8787)...`);
+      const args = [
+        "--settings",
+        JSON.stringify({ env: { CLAUDE_CODE_USE_BEDROCK: "0", CLAUDE_CODE_USE_VERTEX: "0" } }),
+        ...extraArgs
+      ];
+      if (task && task.trim()) {
+        args.push("-p", buildKickoffPrompt(projectDir, projectConfig, task));
+      }
+      return spawnHarness("claude", args, { cwd: projectDir, env });
+    }
+
+    case "aider": {
+      logInfo(`👑 Routing ${C.bold}Aider${C.reset} through KeyKing Gateway (http://127.0.0.1:8787/v1)...`);
+      const args = ["--openai-api-base", "http://127.0.0.1:8787/v1", "--openai-api-key", "kk-zero-config", ...extraArgs];
+      if (task && task.trim()) args.push("--message", task.trim());
+      return spawnHarness("aider", args, { cwd: projectDir, env });
+    }
+
+    case "opencode": {
+      logInfo(`👑 Routing ${C.bold}OpenCode${C.reset} through KeyKing Gateway...`);
+      return spawnHarness("opencode", extraArgs, { cwd: projectDir, env });
+    }
+
+    case "codex": {
+      logInfo(`👑 Routing ${C.bold}Codex${C.reset} through KeyKing Gateway...`);
+      const args = [
+        "-c", "model=\"gpt-4o\"",
+        "-c", "model_provider=\"keyking\"",
+        "-c", "model_providers.keyking={name=\"KeyKing\",base_url=\"http://127.0.0.1:8787/v1\",env_key=\"KEYKING_CODEX_API_KEY\",wire_api=\"responses\",requires_openai_auth=false,supports_websockets=false}",
+        ...extraArgs
+      ];
+      env.KEYKING_CODEX_API_KEY = "kk-zero-config";
+      env.KEYKING_CODEX_BASE_URL = "http://127.0.0.1:8787/v1";
+      return spawnHarness("codex", args, { cwd: projectDir, env });
+    }
+
+    case "cursor": {
+      logInfo(`👑 Opening ${C.bold}Cursor${C.reset} in workspace with KeyKing proxy...`);
+      return spawnHarness("cursor", [projectDir, ...extraArgs], { cwd: projectDir, env });
+    }
+
+    default:
+      return launchHarness("claude", projectDir, projectConfig, task, extraArgs);
+  }
+}
+
+function spawnHarness(bin, args, options) {
+  const child = spawn(bin, args, { ...options, stdio: "inherit", shell: true });
+  child.on("error", (err) => {
+    if (err.code === "ENOENT") {
+      logError(`Binary '${bin}' not found in PATH.`);
+    } else {
+      logError(`Failed to run ${bin}: ${err.message}`);
+    }
+  });
+  return child;
+}
+
+// ── Main Entry ──
+async function main() {
+  const args = process.argv.slice(2);
+  const command = args[0];
+
+  if (command === "--version" || command === "-v") {
+    console.log("KeyKing CLI v4.0.0");
+    process.exit(0);
+  }
+
+  if (command === "--help" || command === "-h") {
+    printHelp();
+    process.exit(0);
+  }
+
+  let project = findProjectForPath(process.cwd());
+
+  if (command === "claude") {
+    if (!project) project = registerProject(process.cwd());
+    return launchHarness("claude", project.path, project, "", args.slice(1));
+  }
+
+  if (command === "aider") {
+    if (!project) project = registerProject(process.cwd());
+    return launchHarness("aider", project.path, project, "", args.slice(1));
+  }
+
+  if (command === "opencode") {
+    if (!project) project = registerProject(process.cwd());
+    return launchHarness("opencode", project.path, project, "", args.slice(1));
+  }
+
+  if (command === "codex") {
+    if (!project) project = registerProject(process.cwd());
+    return launchHarness("codex", project.path, project, "", args.slice(1));
+  }
+
+  if (command === "init") {
+    const name = args[1] || null;
+    const harness = args.includes("--aider") ? "aider" : "claude";
+    const created = registerProject(process.cwd(), name, harness);
+    logSuccess(`Registered workspace '${created.name}' in KeyKing Central Store!`);
+    logInfo(`Zero dotfiles created in your repo.`);
+    return;
+  }
+
+  if (command === "status") {
+    const health = await checkProxyHealth();
+    if (health.online) {
+      logSuccess(`KeyKing Local Proxy is ONLINE at http://127.0.0.1:8787 (${health.modelsCount} models ready)`);
+      if (health.models.length > 0) {
+        console.log(`\n  ${C.dim}Sample models:${C.reset}`);
+        health.models.forEach(m => console.log(`  • ${C.brightCyan}${m}${C.reset}`));
+      }
+    } else {
+      logWarn("KeyKing Local Proxy is OFFLINE. Start the KeyKing Desktop app.");
+    }
+    return;
+  }
+
+  if (command === "run") {
+    if (!project) project = registerProject(process.cwd());
+    const task = args.slice(1).join(" ");
+    return launchHarness(project.default_harness || "claude", project.path, project, task);
+  }
+
+  // Interactive Menu
+  const health = await checkProxyHealth();
+  project = findProjectForPath(process.cwd());
+
+  console.clear();
+  banner(health.online, project);
+
+  console.log(`  ${C.bold}Choose an action:${C.reset}\n`);
+  console.log(`  ${C.brightGreen}[1]${C.reset} 🚀 ${C.bold}Launch AI Coding Harness${C.reset} ${C.dim}(Claude Code / Aider / Cursor / OpenCode)${C.reset}`);
+  console.log(`  ${C.brightYellow}[2]${C.reset} 📁 ${C.bold}Register / Switch Workspace${C.reset} ${C.dim}(Central Zero-Footprint Registry)${C.reset}`);
+  console.log(`  ${C.brightCyan}[3]${C.reset} 🧠 ${C.bold}View Synthesized Priming Context${C.reset} ${C.dim}(In-memory scan)${C.reset}`);
+  console.log(`  ${C.brightMagenta}[4]${C.reset} 📜 ${C.bold}Manage Project Artifacts & Plans${C.reset}`);
+  console.log(`  ${C.brightWhite}[5]${C.reset} ⚡ ${C.bold}Check KeyKing Proxy Health & Quotas${C.reset}`);
+  console.log(`  ${C.dim}[6] ❌ Exit${C.reset}\n`);
+
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  rl.question(`  ${C.bold}${C.brightYellow}Select [1-6]:${C.reset} `, (choice) => {
+    rl.close();
+    switch (choice.trim()) {
+      case "1": {
+        if (!project) project = registerProject(process.cwd());
+        console.log(`\n  ${C.bold}Select AI Coding Harness:${C.reset}`);
+        console.log(`  ${C.brightGreen}[1] Claude Code${C.reset} ${C.dim}(claude)${C.reset}`);
+        console.log(`  ${C.brightCyan}[2] Aider${C.reset} ${C.dim}(aider)${C.reset}`);
+        console.log(`  ${C.brightYellow}[3] OpenCode${C.reset} ${C.dim}(opencode)${C.reset}`);
+        console.log(`  ${C.brightMagenta}[4] Codex${C.reset} ${C.dim}(codex)${C.reset}`);
+        console.log(`  ${C.brightWhite}[5] Cursor${C.reset} ${C.dim}(cursor .)${C.reset}\n`);
+
+        const subRl = readline.createInterface({ input: process.stdin, output: process.stdout });
+        subRl.question(`  ${C.bold}Harness [1-5, default 1]:${C.reset} `, (ans) => {
+          subRl.close();
+          const map = { "1": "claude", "2": "aider", "3": "opencode", "4": "codex", "5": "cursor" };
+          launchHarness(map[ans.trim()] || "claude", project.path, project);
+        });
+        break;
+      }
+      case "2": {
+        const created = registerProject(process.cwd());
+        logSuccess(`Workspace '${created.name}' registered in central store!`);
+        break;
+      }
+      case "3": {
+        if (!project) project = registerProject(process.cwd());
+        const ctx = synthesizeContext(project.path, project);
+        console.log(`\n${C.dim}───────────────────────────────────────────────${C.reset}`);
+        console.log(ctx);
+        console.log(`${C.dim}───────────────────────────────────────────────${C.reset}`);
+        break;
+      }
+      case "4": {
+        if (!project) project = registerProject(process.cwd());
+        const arts = listProjectArtifacts(project.id);
+        if (arts.length === 0) logInfo("No artifacts stored yet.");
+        else {
+          console.log(`\n  ${C.bold}Stored Artifacts:${C.reset}`);
+          arts.forEach(a => console.log(`  • ${C.brightYellow}${a.title}${C.reset} (${a.artifact_type})`));
+        }
+        break;
+      }
+      case "5": {
+        checkProxyHealth().then(h => {
+          if (h.online) logSuccess(`Proxy ONLINE at http://127.0.0.1:8787 (${h.modelsCount} models)`);
+          else logWarn("Proxy OFFLINE. Open KeyKing Desktop app.");
+        });
+        break;
+      }
+      case "6":
+      case "q":
+      case "exit":
+        console.log(`\n  ${C.dim}Happy coding with KeyKing! 👑${C.reset}\n`);
+        process.exit(0);
+      default:
+        console.log(`\n  ${C.brightRed}Invalid option.${C.reset}`);
+        break;
+    }
+  });
+}
+
+function printHelp() {
+  console.log(`
+${C.bold}${C.brightYellow}👑 KEYKING HELPER CLI (v4.0.0)${C.reset}
+Zero-Footprint Workspace Hub & AI Coding Harness Manager
+
+${C.bold}USAGE:${C.reset}
+  keyking                     Launch interactive workspace TUI
+  keyking init [name]         Register workspace in central store
+  keyking run [task]          Launch default harness with primed context
+  keyking claude [args...]    Launch Claude Code routed through KeyKing
+  keyking aider [args...]     Launch Aider routed through KeyKing
+  keyking opencode [args...]  Launch OpenCode routed through KeyKing
+  keyking codex [args...]     Launch Codex routed through KeyKing
+  keyking status              Check proxy connection & active models
+  keyking --help              Show this help message
+`);
+}
+
+main().catch(err => {
+  console.error("\x1b[31m[KeyKing CLI Error]:\x1b[0m", err.message || err);
+  process.exit(1);
+});

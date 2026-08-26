@@ -10,8 +10,43 @@ interface KeyEntry {
   is_valid: boolean
 }
 
+interface CatalogModel {
+  id: string
+  name: string
+  context_length?: number | null
+}
+
+interface CatalogEntry {
+  id: string
+  name: string
+  alias: string
+  category?: string
+  category_label?: string
+  website?: string
+  has_free?: boolean
+  free_note?: string
+  color?: string
+  auth_hint?: string
+  text_icon?: string
+  format: string
+  base_url: string
+  auth_type: string
+  auth_header: string
+  auth_prefix?: string | null
+  headers?: Record<string, string>
+  models?: CatalogModel[]
+}
+
+const LEGACY_PROVIDERS = [
+  'OpenAI', 'Groq', 'Gemini', 'Mistral', 'Anthropic', 'xAI', 'DeepSeek',
+  'OpenRouter', 'Cohere', 'Cerebras', 'Sambanova', 'Cloudflare', 'Github',
+  'Nvidia', 'OpencodeZen', 'Lumos', 'TokenRouter', 'Zai', 'ModelScope',
+  'SiliconFlow', 'Requesty', 'Chutes', 'OllamaCloud'
+]
+
 export default function KeysPage() {
   const [keys, setKeys] = useState<KeyEntry[]>([])
+  const [catalog, setCatalog] = useState<CatalogEntry[]>([])
   const [showAdd, setShowAdd] = useState(false)
   const [newProvider, setNewProvider] = useState('OpenAI')
   const [newKey, setNewKey] = useState('')
@@ -20,6 +55,8 @@ export default function KeysPage() {
   const [validationResults, setValidationResults] = useState<Record<string, boolean>>({})
   const [isEncrypting, setIsEncrypting] = useState(false)
   const [encryptingStep, setEncryptingStep] = useState(0)
+  const [providerSearch, setProviderSearch] = useState('')
+  const [selectedCategory, setSelectedCategory] = useState('all')
 
   // Export modal state
   const [showExport, setShowExport] = useState(false)
@@ -32,7 +69,11 @@ export default function KeysPage() {
   const [showGuide, setShowGuide] = useState(false)
   const [isDropdownOpen, setIsDropdownOpen] = useState(false)
 
-  const providers = ['OpenAI', 'Groq', 'Gemini', 'Mistral', 'Anthropic', 'xAI', 'DeepSeek', 'OpenRouter', 'Cohere', 'Cerebras', 'Sambanova', 'Cloudflare', 'Github', 'Nvidia', 'OpencodeZen', 'Lumos', 'TokenRouter', 'Zai', 'ModelScope', 'SiliconFlow', 'Requesty', 'Chutes', 'OllamaCloud']
+  const legacyLower = new Set(LEGACY_PROVIDERS.map(p => p.toLowerCase()))
+  const mergedProviders = [
+    ...LEGACY_PROVIDERS,
+    ...catalog.filter(c => !legacyLower.has(c.id.toLowerCase())).map(c => c.id)
+  ]
 
   const loadKeys = async () => {
     try {
@@ -45,6 +86,9 @@ export default function KeysPage() {
 
   useEffect(() => {
     loadKeys()
+    invoke<CatalogEntry[]>('list_provider_catalog')
+      .then(res => setCatalog(res))
+      .catch(err => console.error('Failed to load provider catalog:', err))
   }, [])
 
   const addKey = async () => {
@@ -579,31 +623,100 @@ export async function POST(req: Request) {
           </h3>
           
           <div className="flex flex-col md:flex-row gap-4 relative z-10">
-            <div className="w-full md:w-48 relative">
-              <label className="block text-xs font-bold font-display text-neo-dark uppercase tracking-wider mb-2">Provider</label>
+            <div className="w-full md:w-80 relative">
+              <label className="block text-xs font-bold font-display text-neo-dark uppercase tracking-wider mb-2">Provider ({mergedProviders.length} available)</label>
               <button
+                type="button"
                 onClick={() => setIsDropdownOpen(!isDropdownOpen)}
-                className="w-full bg-white border-3 border-neo-dark p-3 text-neo-dark font-bold text-left focus:outline-none focus:bg-neo-yellow transition-all shadow-neo-sm flex justify-between items-center"
+                className="w-full bg-white border-3 border-neo-dark p-3 text-neo-dark font-bold text-left focus:outline-none focus:bg-neo-yellow transition-all shadow-neo-sm flex justify-between items-center cursor-pointer"
               >
-                {newProvider}
-                <div className="border-l-2 border-neo-dark pl-2 ml-2">
+                <div className="flex items-center gap-2 truncate">
+                  <span className="font-bold">{newProvider}</span>
+                  {catalog.find(c => c.id.toLowerCase() === newProvider.toLowerCase())?.has_free && (
+                    <span className="px-1.5 py-0.5 bg-neo-green text-neo-dark text-[10px] font-black border border-neo-dark uppercase">Free</span>
+                  )}
+                </div>
+                <div className="border-l-2 border-neo-dark pl-2 ml-2 shrink-0">
                   <ChevronDown className="w-4 h-4 text-neo-dark" />
                 </div>
               </button>
               {isDropdownOpen && (
-                <div className="absolute top-full mt-2 left-0 w-full bg-white border-3 border-neo-dark shadow-neo-md z-50 max-h-48 overflow-y-auto">
-                  {providers.map(p => (
-                    <div
-                      key={p}
-                      onClick={() => {
-                        setNewProvider(p);
-                        setIsDropdownOpen(false);
-                      }}
-                      className="w-full text-left p-3 border-b-2 border-neo-dark last:border-b-0 hover:bg-neo-yellow font-bold text-neo-dark transition-colors cursor-pointer"
-                    >
-                      {p}
+                <div className="absolute top-full mt-2 left-0 w-80 md:w-96 bg-white border-3 border-neo-dark shadow-neo-md z-50 max-h-80 overflow-hidden flex flex-col">
+                  {/* Search and Category Filters */}
+                  <div className="p-2.5 bg-neo-bg border-b-2 border-neo-dark space-y-2 shrink-0">
+                    <input
+                      type="text"
+                      value={providerSearch}
+                      onChange={(e) => setProviderSearch(e.target.value)}
+                      placeholder="Search 250+ providers..."
+                      autoFocus
+                      className="w-full bg-white border-2 border-neo-dark px-2.5 py-1.5 text-xs font-bold text-neo-dark focus:outline-none focus:bg-neo-yellow"
+                    />
+                    <div className="flex gap-1 overflow-x-auto pb-1 text-[10px] font-display font-black uppercase">
+                      {['all', 'frontier', 'inference', 'regional', 'gateways', 'free'].map(cat => (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => setSelectedCategory(cat)}
+                          className={`px-2 py-1 border border-neo-dark shrink-0 cursor-pointer transition-colors ${
+                            selectedCategory === cat ? 'bg-neo-dark text-white' : 'bg-white text-neo-dark hover:bg-neo-yellow'
+                          }`}
+                        >
+                          {cat}
+                        </button>
+                      ))}
                     </div>
-                  ))}
+                  </div>
+
+                  {/* Provider List */}
+                  <div className="overflow-y-auto max-h-56 divide-y-2 divide-neo-dark">
+                    {mergedProviders
+                      .filter(p => {
+                        const entry = catalog.find(c => c.id.toLowerCase() === p.toLowerCase());
+                        const matchesSearch = p.toLowerCase().includes(providerSearch.toLowerCase()) ||
+                          (entry?.name && entry.name.toLowerCase().includes(providerSearch.toLowerCase()));
+                        if (!matchesSearch) return false;
+
+                        if (selectedCategory === 'all') return true;
+                        if (selectedCategory === 'free') return entry?.has_free === true;
+                        if (selectedCategory === 'frontier') return entry?.category === 'frontier' || ['OpenAI', 'Anthropic', 'Gemini', 'xAI', 'DeepSeek', 'Mistral'].includes(p);
+                        if (selectedCategory === 'inference') return entry?.category === 'inference' || ['Groq', 'Cerebras', 'Sambanova', 'Nvidia', 'Chutes'].includes(p);
+                        if (selectedCategory === 'regional') return entry?.category === 'regional' || ['Zai', 'ModelScope', 'SiliconFlow', 'TokenRouter', 'OpencodeZen'].includes(p);
+                        if (selectedCategory === 'gateways') return entry?.category === 'gateways' || ['OpenRouter', 'Requesty', 'OllamaCloud', 'Cloudflare', 'Github'].includes(p);
+                        return true;
+                      })
+                      .map(p => {
+                        const entry = catalog.find(c => c.id.toLowerCase() === p.toLowerCase());
+                        return (
+                          <div
+                            key={p}
+                            onClick={() => {
+                              setNewProvider(p);
+                              setIsDropdownOpen(false);
+                              setProviderSearch('');
+                            }}
+                            className={`w-full text-left p-2.5 hover:bg-neo-yellow font-bold text-xs text-neo-dark transition-colors cursor-pointer flex justify-between items-center ${
+                              newProvider === p ? 'bg-neo-yellow/50' : ''
+                            }`}
+                          >
+                            <div className="flex flex-col">
+                              <span className="font-display font-black text-sm">{entry?.name || p}</span>
+                              {entry?.id && entry.id !== (entry?.name || p) && (
+                                <span className="text-[10px] text-neo-dark/60 font-mono">{entry.id}</span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {entry?.has_free && (
+                                <span className="px-1.5 py-0.5 bg-neo-green text-neo-dark text-[9px] font-black border border-neo-dark uppercase">Free</span>
+                              )}
+                              <span className="px-1.5 py-0.5 bg-neo-bg text-neo-dark text-[9px] font-black border border-neo-dark uppercase">
+                                {entry?.format === 'claude' ? 'Claude' : 'OpenAI'}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                  </div>
                 </div>
               )}
             </div>

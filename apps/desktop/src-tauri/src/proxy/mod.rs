@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 pub mod router;
 pub mod anthropic;
 pub mod responses;
+pub mod catalog;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RoutingEvent {

@@ -1,0 +1,25 @@
+{
+  "name": "keyking-cli",
+  "version": "4.0.0",
+  "description": "KeyKing Helper CLI — Terminal-First Workspace Hub & AI Harness Manager",
+  "bin": {
+    "keyking": "./bin/keyking.js"
+  },
+  "main": "./src/index.js",
+  "type": "module",
+  "keywords": [
+    "keyking",
+    "ai",
+    "proxy",
+    "claude-code",
+    "aider",
+    "cursor",
+    "workspace",
+    "llm-gateway"
+  ],
+  "author": "KeyKing",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

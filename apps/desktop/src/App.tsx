@@ -1,15 +1,18 @@
 import { createContext, useContext, useEffect, useState, ReactNode } from 'react'
-import { Routes, Route, NavLink } from 'react-router-dom'
+import { Routes, Route, NavLink, useLocation } from 'react-router-dom'
 import { listen } from '@tauri-apps/api/event'
 import { invoke } from '@tauri-apps/api/core'
 import { getVersion } from '@tauri-apps/api/app'
-import { Key, LayoutDashboard, Activity, ShieldAlert, Settings, Terminal, LogIn, GripVertical } from 'lucide-react'
+import { Key, LayoutDashboard, Activity, ShieldAlert, Settings, Terminal, LogIn, GripVertical, FolderGit2 } from 'lucide-react'
 import DashboardPage from './pages/DashboardPage'
 import KeysPage from './pages/KeysPage'
 import RoutingLogPage from './pages/RoutingLogPage'
 import SettingsPage from './pages/SettingsPage'
 import AnomaliesPage from './pages/AnomaliesPage'
 import RoutingRulesPage from './pages/RoutingRulesPage'
+import ContextManagerPage from './pages/ContextManagerPage'
+import ContextSidebar from './components/ContextSidebar'
+import { WorkspaceProvider } from './contexts/WorkspaceContext'
 import { usePostHog } from 'posthog-js/react'
 import { TourProvider } from './contexts/TourContext'
 import TourOverlay from './components/TourOverlay'
@@ -238,7 +241,9 @@ function App() {
   })
   const [isLocked, setIsLocked] = useState<boolean | 'loading'>('loading')
   const [lockReason, setLockReason] = useState<string>('')
+  const [appMode, setAppMode] = useState<'proxy' | 'context'>('proxy')
   
+  const location = useLocation()
   const posthog = usePostHog()
   
   const { update, showToast, toastExiting, closeToast, installUpdate, isInstalling, installProgress, checkForUpdates } = useUpdateStore()
@@ -377,57 +382,98 @@ function App() {
     )
   }
 
+  const isDashboardOrContext = location.pathname === '/' || appMode === 'context'
+
   return (
-    <DirtyProvider>
-      <EventProvider>
-        <TourProvider>
-          <div className="flex h-screen bg-neo-bg text-neo-dark font-body selection:bg-neo-yellow selection:text-neo-dark">
-            <Sidebar />
-            <main className="flex-1 p-8 overflow-auto relative">
-              <div className="max-w-6xl mx-auto space-y-8 animate-fade-in pb-12">
-              <Routes>
-                <Route path="/" element={<DashboardPage />} />
-                <Route path="/keys" element={<KeysPage />} />
-                <Route path="/logs" element={<RoutingLogPage />} />
-                <Route path="/priority" element={<RoutingRulesPage />} />
-                <Route path="/anomalies" element={<AnomaliesPage />} />
-                <Route path="/settings" element={<SettingsPage />} />
-              </Routes>
-            </div>
-            {/* Update Toast */}
-            {showToast && (
-              <div className={`fixed bottom-8 right-8 z-50 ${toastExiting ? 'animate-slide-out-right' : 'animate-slide-in-right'}`}>
-                <div className="bg-neo-yellow border-4 border-neo-dark p-6 shadow-[8px_8px_0px_0px_rgba(0,0,0,1)] flex items-center gap-6">
-                  <div>
-                    <h3 className="text-xl font-black font-display uppercase tracking-tight text-neo-dark">Update v{update?.version}</h3>
-                    {isInstalling ? (
-                      <div className="w-full bg-white border-2 border-neo-dark h-4 mt-2 relative overflow-hidden">
-                        <div className="bg-neo-green h-full transition-all duration-300" style={{ width: `${installProgress}%` }}></div>
-                        <span className="absolute inset-0 flex items-center justify-center text-[10px] font-bold z-10">{installProgress}%</span>
+    <WorkspaceProvider>
+      <DirtyProvider>
+        <EventProvider>
+          <TourProvider>
+            <div className="flex h-screen bg-neo-bg text-neo-dark font-body selection:bg-neo-yellow selection:text-neo-dark overflow-hidden">
+              {appMode === 'proxy' ? <Sidebar /> : <ContextSidebar />}
+
+              <main className="flex-1 p-8 overflow-auto relative">
+                <div className="max-w-6xl mx-auto space-y-8 animate-fade-in pb-12">
+                  {/* Subtle Centered Mode Toggle Button (Only above Dashboard / Context Hub) */}
+                  {isDashboardOrContext && (
+                    <div className="flex justify-center">
+                      <div className="inline-flex items-center bg-white border-3 border-neo-dark p-1 shadow-neo-sm">
+                        <button
+                          onClick={() => setAppMode('proxy')}
+                          className={`flex items-center gap-1.5 px-4 py-1.5 font-display font-black uppercase text-xs transition-all cursor-pointer ${
+                            appMode === 'proxy'
+                              ? 'bg-neo-yellow border-2 border-neo-dark shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] text-neo-dark -translate-y-0.5'
+                              : 'border-2 border-transparent text-neo-dark/60 hover:text-neo-dark'
+                          }`}
+                        >
+                          <LayoutDashboard className="w-4 h-4" /> Proxy Gateway
+                        </button>
+                        <button
+                          onClick={() => setAppMode('context')}
+                          className={`flex items-center gap-1.5 px-4 py-1.5 font-display font-black uppercase text-xs transition-all cursor-pointer ${
+                            appMode === 'context'
+                              ? 'bg-neo-green border-2 border-neo-dark shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] text-neo-dark -translate-y-0.5'
+                              : 'border-2 border-transparent text-neo-dark/60 hover:text-neo-dark'
+                          }`}
+                        >
+                          <FolderGit2 className="w-4 h-4" /> Context Manager
+                          <span className="bg-neo-pink text-white text-[9px] font-black font-display uppercase px-1.5 py-0.5 border border-neo-dark shadow-[1px_1px_0px_0px_rgba(0,0,0,1)] ml-0.5">
+                            BETA
+                          </span>
+                        </button>
                       </div>
-                    ) : (
-                      <p className="font-bold text-neo-dark/80 text-sm">A new version is ready to install.</p>
-                    )}
-                  </div>
-                  {!isInstalling && (
-                    <button onClick={installUpdate} className="bg-neo-pink text-white font-black font-display uppercase px-4 py-2 border-3 border-neo-dark shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] hover:translate-y-1 hover:shadow-none transition-all cursor-pointer">
-                      Update Now!!
-                    </button>
+                    </div>
                   )}
-                  {!isInstalling && (
-                    <button onClick={closeToast} className="text-neo-dark hover:text-neo-pink absolute top-2 right-2 font-black cursor-pointer">
-                      X
-                    </button>
+
+                  {appMode === 'proxy' ? (
+                    <Routes>
+                      <Route path="/" element={<DashboardPage />} />
+                      <Route path="/keys" element={<KeysPage />} />
+                      <Route path="/logs" element={<RoutingLogPage />} />
+                      <Route path="/priority" element={<RoutingRulesPage />} />
+                      <Route path="/anomalies" element={<AnomaliesPage />} />
+                      <Route path="/settings" element={<SettingsPage />} />
+                    </Routes>
+                  ) : (
+                    <ContextManagerPage />
                   )}
                 </div>
-              </div>
-            )}
-          </main>
-          <TourOverlay />
-        </div>
-      </TourProvider>
-    </EventProvider>
-    </DirtyProvider>
+
+                  {/* Update Toast */}
+                  {showToast && (
+                    <div className={`fixed bottom-8 right-8 z-50 ${toastExiting ? 'animate-slide-out-right' : 'animate-slide-in-right'}`}>
+                      <div className="bg-neo-yellow border-4 border-neo-dark p-6 shadow-[8px_8px_0px_0px_rgba(0,0,0,1)] flex items-center gap-6">
+                        <div>
+                          <h3 className="text-xl font-black font-display uppercase tracking-tight text-neo-dark">Update v{update?.version}</h3>
+                          {isInstalling ? (
+                            <div className="w-full bg-white border-2 border-neo-dark h-4 mt-2 relative overflow-hidden">
+                              <div className="bg-neo-green h-full transition-all duration-300" style={{ width: `${installProgress}%` }}></div>
+                              <span className="absolute inset-0 flex items-center justify-center text-[10px] font-bold z-10">{installProgress}%</span>
+                            </div>
+                          ) : (
+                            <p className="font-bold text-neo-dark/80 text-sm">A new version is ready to install.</p>
+                          )}
+                        </div>
+                        {!isInstalling && (
+                          <button onClick={installUpdate} className="bg-neo-pink text-white font-black font-display uppercase px-4 py-2 border-3 border-neo-dark shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] hover:translate-y-1 hover:shadow-none transition-all cursor-pointer">
+                            Update Now!!
+                          </button>
+                        )}
+                        {!isInstalling && (
+                          <button onClick={closeToast} className="text-neo-dark hover:text-neo-pink absolute top-2 right-2 font-black cursor-pointer">
+                            X
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </main>
+                <TourOverlay />
+            </div>
+          </TourProvider>
+        </EventProvider>
+      </DirtyProvider>
+    </WorkspaceProvider>
   )
 }
 

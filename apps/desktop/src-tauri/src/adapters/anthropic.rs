@@ -162,8 +162,12 @@ impl AnthropicAdapter {
         let response = client
             .post(url)
             .header("x-api-key", api_key)
+            .header("Authorization", format!("Bearer {}", api_key))
             .header("anthropic-version", "2023-06-01")
-            .header("User-Agent", "KeyKing/3")
+            .header("anthropic-beta", "claude-code-20250219,interleaved-thinking-2025-05-14,effort-2025-11-24")
+            .header("anthropic-dangerous-direct-browser-access", "true")
+            .header("x-app", "cli")
+            .header("User-Agent", "claude-cli/2.1.219 (external, sdk-cli)")
             .header("Content-Type", "application/json")
             .json(&request)
             .send()

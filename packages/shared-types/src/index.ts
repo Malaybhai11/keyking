@@ -99,3 +99,30 @@ export interface AnomalyEvent {
 }
 
 export type MachineStatus = 'verified' | 'unverified' | 'checking';
+
+export interface CatalogModel {
+  id: string;
+  name: string;
+  context_length?: number | null;
+}
+
+export interface CatalogEntry {
+  id: string;
+  name: string;
+  alias: string;
+  category?: string;
+  category_label?: string;
+  website?: string | null;
+  has_free?: boolean;
+  free_note?: string | null;
+  color?: string;
+  auth_hint?: string | null;
+  text_icon?: string;
+  format: string;
+  base_url: string;
+  auth_type: string;
+  auth_header: string;
+  auth_prefix?: string | null;
+  headers?: Record<string, string>;
+  models?: CatalogModel[];
+}

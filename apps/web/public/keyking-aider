@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if ! command -v aider >/dev/null 2>&1; then
+    echo "Aider CLI not found. Install it first: pip install aider-chat" >&2
+    exit 1
+fi
+
+export OPENAI_API_KEY="${OPENAI_API_KEY:-kk-zero-config}"
+export OPENAI_BASE_URL="${OPENAI_BASE_URL:-http://127.0.0.1:8787/v1}"
+
+echo "👑 Routing Aider through KeyKing (http://127.0.0.1:8787/v1)..."
+exec aider --openai-api-base "$OPENAI_BASE_URL" --openai-api-key "$OPENAI_API_KEY" "$@"

@@ -245,17 +245,26 @@ try {
     }
     Write-Host ""
 
-    if ($appExe) {
-        $keykingShim = Join-Path $CliDir "keyking.cmd"
-        @"
+    $keykingShim = Join-Path $CliDir "keyking.cmd"
+    $keykingPs1 = Join-Path $CliDir "keyking.ps1"
+    $keykingScript = Join-Path $CliDir "keyking"
+    
+    # Download standalone keyking Node CLI script
+    try {
+        Invoke-WebRequest -Uri "https://keyking.ledgion.in/keyking" -OutFile $keykingScript -UseBasicParsing
+    } catch {}
+
+    @'
 @echo off
-"$appExe" %*
-"@ | Set-Content -Path $keykingShim -Encoding ASCII
-        Write-Status "ok" "Created keyking command"
-        Write-Status "ok" "Desktop app: $appExe"
-    } else {
-        Write-Status "warn" "Desktop executable not located yet; use the Start Menu after install"
-    }
+node "%~dp0keyking" %*
+'@ | Set-Content -Path $keykingShim -Encoding ASCII
+
+    @'
+$scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+& node "$scriptDir/keyking" @args
+exit $LASTEXITCODE
+'@ | Set-Content -Path $keykingPs1 -Encoding ASCII
+    Write-Status "ok" "Created keyking workspace CLI hub"
 
     $claudeCmd = Join-Path $CliDir "keyking-claude.cmd"
     @'
@@ -278,6 +287,25 @@ set EXIT_CODE=%ERRORLEVEL%
 endlocal & exit /b %EXIT_CODE%
 '@ | Set-Content -Path $claudeCmd -Encoding ASCII
     Write-Status "ok" "Created keyking-claude command"
+
+    $aiderCmd = Join-Path $CliDir "keyking-aider.cmd"
+    @'
+@echo off
+setlocal
+where aider >nul 2>nul
+if %ERRORLEVEL% neq 0 (
+    echo Aider CLI was not found.
+    echo Install it with: pip install aider-chat
+    exit /b 1
+)
+if "%OPENAI_API_KEY%"=="" set OPENAI_API_KEY=kk-zero-config
+if "%OPENAI_BASE_URL%"=="" set OPENAI_BASE_URL=http://127.0.0.1:8787/v1
+echo [KeyKing] Routing Aider through the local gateway...
+aider --openai-api-base %OPENAI_BASE_URL% --openai-api-key %OPENAI_API_KEY% %*
+set EXIT_CODE=%ERRORLEVEL%
+endlocal & exit /b %EXIT_CODE%
+'@ | Set-Content -Path $aiderCmd -Encoding ASCII
+    Write-Status "ok" "Created keyking-aider command"
 
     $codexCmd = Join-Path $CliDir "keyking-codex.cmd"
     @'

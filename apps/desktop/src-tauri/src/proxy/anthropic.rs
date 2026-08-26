@@ -1,6 +1,6 @@
 use axum::response::sse::{Event, Sse};
 use axum::{
-    extract::{Json, State},
+    extract::State,
     http::StatusCode,
     response::IntoResponse,
     response::Response,
@@ -343,8 +343,9 @@ pub async fn handle_anthropic_messages(
         Err(e) => return (StatusCode::BAD_GATEWAY, format!("Routing failed: {}", e)).into_response(),
     };
     
-    // If the provider natively speaks Anthropic protocol (Anthropic, Lumos), pass through raw bytes directly!
-    if provider == "Anthropic" || provider == "Lumos" {
+    // If the provider natively speaks Anthropic protocol (Anthropic, Lumos, AgentRouter, etc.), pass through raw bytes directly!
+    let is_anthropic_format = provider == "Anthropic" || provider == "Lumos" || crate::proxy::catalog::lookup(&provider).map_or(false, |e| e.format == "claude");
+    if is_anthropic_format {
         let mut byte_stream = response.bytes_stream();
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Result<axum::body::Bytes, std::convert::Infallible>>();
         let router_clone = router.clone();
@@ -776,9 +777,7 @@ pub async fn handle_anthropic_messages(
                 }).to_string()));
             }
             let idx = next_block_index;
-            next_block_index += 1;
             current_block_index = Some(idx);
-            current_block_type = "text";
             let _ = send(&tx, Event::default().event("content_block_start").data(json!({
                 "type": "content_block_start",
                 "index": idx,

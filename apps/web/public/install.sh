@@ -25,7 +25,7 @@ fi
 
 # Hard fallback if API is unreachable
 if [ -z "$VERSION" ]; then
-    VERSION="3.3.2"
+    VERSION="4.0.0"
 fi
 
 # ─────────────────────────── Theme Colors ─────────────────────────────
@@ -821,34 +821,39 @@ EOF
     fi
     chmod +x "$CODEX_WRAPPER"
 
-    OPENCODE_WRAPPER="${INSTALL_DIR}/keyking-opencode"
-    cat << 'EOF' > "$TMP_DIR/keyking-opencode"
+    AIDER_WRAPPER="${INSTALL_DIR}/keyking-aider"
+    cat << 'EOF' > "$TMP_DIR/keyking-aider"
 #!/usr/bin/env bash
 set -euo pipefail
 
-if ! command -v opencode >/dev/null 2>&1; then
-    echo "OpenCode CLI not found. Install it first: npm install -g opencode-ai" >&2
+if ! command -v aider >/dev/null 2>&1; then
+    echo "Aider CLI not found. Install it first: pip install aider-chat" >&2
     exit 1
 fi
 
-export KEYKING_OPENCODE_API_KEY="${KEYKING_OPENCODE_API_KEY:-kk-zero-config}"
-export KEYKING_OPENCODE_BASE_URL="${KEYKING_OPENCODE_BASE_URL:-http://127.0.0.1:8787/v1}"
-export OPENAI_API_KEY="${OPENAI_API_KEY:-$KEYKING_OPENCODE_API_KEY}"
-export OPENAI_BASE_URL="${OPENAI_BASE_URL:-$KEYKING_OPENCODE_BASE_URL}"
-export ANTHROPIC_API_KEY="${ANTHROPIC_API_KEY:-$KEYKING_OPENCODE_API_KEY}"
-export ANTHROPIC_BASE_URL="${ANTHROPIC_BASE_URL:-http://127.0.0.1:8787}"
-export OPENCODE_API_KEY="${OPENCODE_API_KEY:-$KEYKING_OPENCODE_API_KEY}"
-export OPENCODE_BASE_URL="${OPENCODE_BASE_URL:-$KEYKING_OPENCODE_BASE_URL}"
+export OPENAI_API_KEY="${OPENAI_API_KEY:-kk-zero-config}"
+export OPENAI_BASE_URL="${OPENAI_BASE_URL:-http://127.0.0.1:8787/v1}"
 
-echo "👑 Routing OpenCode through KeyKing..."
-exec opencode "$@"
+echo "👑 Routing Aider through KeyKing (http://127.0.0.1:8787/v1)..."
+exec aider --openai-api-base "$OPENAI_BASE_URL" --openai-api-key "$OPENAI_API_KEY" "$@"
 EOF
     if [ -w "$INSTALL_DIR" ]; then
-        mv "$TMP_DIR/keyking-opencode" "$OPENCODE_WRAPPER"
+        mv "$TMP_DIR/keyking-aider" "$AIDER_WRAPPER"
     else
-        sudo mv "$TMP_DIR/keyking-opencode" "$OPENCODE_WRAPPER"
+        sudo mv "$TMP_DIR/keyking-aider" "$AIDER_WRAPPER"
     fi
-    chmod +x "$OPENCODE_WRAPPER"
+    chmod +x "$AIDER_WRAPPER"
+
+    KEYKING_CLI="${INSTALL_DIR}/keyking"
+    # Download or write standalone keyking CLI
+    if curl -fsSL "https://keyking.ledgion.in/keyking" -o "$TMP_DIR/keyking-cli-tool" 2>/dev/null; then
+        if [ -w "$INSTALL_DIR" ]; then
+            mv "$TMP_DIR/keyking-cli-tool" "$KEYKING_CLI"
+        else
+            sudo mv "$TMP_DIR/keyking-cli-tool" "$KEYKING_CLI"
+        fi
+        chmod +x "$KEYKING_CLI"
+    fi
 fi
 
 (sleep 0.2) &
@@ -919,24 +924,21 @@ echo ""
 # Quick start commands
 echo -e "  ${BR_WHITE}Quick Start:${RESET}"
 echo ""
-echo -e "  ${BR_YELLOW}  # Start the zero-trust LLM proxy${RESET}"
-echo -e "    ${BR_YELLOW}\$ keyking dev${RESET}"
+echo -e "  ${BR_YELLOW}  # Launch KeyKing Interactive Workspace Hub${RESET}"
+echo -e "    ${BR_YELLOW}\$ keyking${RESET}"
 echo ""
-echo -e "  ${BR_YELLOW}  # Add your first API key${RESET}"
-echo -e "    ${BR_YELLOW}\$ keyking keys add openai sk-...${RESET}"
+echo -e "  ${BR_YELLOW}  # Register workspace centrally with zero repo dotfiles${RESET}"
+echo -e "    ${BR_YELLOW}\$ keyking init${RESET}"
 echo ""
-echo -e "  ${BR_YELLOW}  # Route requests through KeyKing${RESET}"
-echo -e "    ${BR_YELLOW}\$ curl http://localhost:8787/v1/chat/completions \\${RESET}
-    ${BR_YELLOW}    -H 'Content-Type: application/json' \\${RESET}
-    ${BR_YELLOW}    -d '{"model":"gpt-4o","messages":[{"role":"user","content":"Hello!"}]}'${RESET}
-  ${BR_YELLOW}  # Use Claude Code with Zero-Config through KeyKing${RESET}
-    ${BR_YELLOW}$ keyking-claude${RESET}
-    
-  ${BR_YELLOW}  # Use OpenAI Codex with Zero-Config through KeyKing${RESET}
-    ${BR_YELLOW}$ keyking-codex${RESET}
-
-  ${BR_YELLOW}  # Use OpenCode with Zero-Config through KeyKing${RESET}
-    ${BR_YELLOW}$ keyking-opencode${RESET}"
+echo -e "  ${BR_YELLOW}  # Launch Claude Code with Zero-Config through KeyKing${RESET}"
+echo -e "    ${BR_YELLOW}\$ keyking-claude${RESET}"
+echo ""
+echo -e "  ${BR_YELLOW}  # Launch Aider with Zero-Config through KeyKing${RESET}"
+echo -e "    ${BR_YELLOW}\$ keyking-aider${RESET}"
+echo ""
+echo -e "  ${BR_YELLOW}  # Launch OpenAI Codex / OpenCode through KeyKing${RESET}"
+echo -e "    ${BR_YELLOW}\$ keyking-codex${RESET}"
+echo -e "    ${BR_YELLOW}\$ keyking-opencode${RESET}"
 echo ""
 
 hr
