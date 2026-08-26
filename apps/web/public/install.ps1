@@ -15,9 +15,9 @@ $AppName = "keyking"
 $Repo = "Malaybhai11/keyking"
 $Product = "Key King"
 $ApiUrl = "https://api.github.com/repos/$Repo/releases/latest"
-$ConfigDir = Join-Path $env:USERPROFILE ".config\keyking"
-$CliDir = Join-Path $env:LOCALAPPDATA "keyking\bin"
-$TempDir = Join-Path $env:TEMP "keyking_install_$(Get-Random)"
+$ConfigDir = "$env:USERPROFILE\.config\keyking"
+$CliDir = "$env:LOCALAPPDATA\keyking\bin"
+$TempDir = "$env:TEMP\keyking_install_$(Get-Random)"
 
 $Jokes = @(
     "Why do programmers prefer dark mode? Because light attracts bugs.",
@@ -173,7 +173,7 @@ try {
     Write-Status "ok" "Temporary workspace created"
     Write-Status "ok" "CLI directory ready: $CliDir"
 
-    $configFile = Join-Path $ConfigDir "config.json"
+    $configFile = "$ConfigDir\config.json"
     if (-not (Test-Path $configFile)) {
         @{
             proxy_port = 8787
@@ -194,27 +194,62 @@ try {
     Write-Status "ok" "Found release $version"
 
     # Search for setup.exe installer first, then portable zip, then raw .exe
-    $asset = $release.assets | Where-Object {
-        $_.name -match "setup\.exe$" -and $_.name -match "(x64|amd64)"
-    } | Select-Object -First 1
-    if (-not $asset) {
-        $asset = $release.assets | Where-Object { $_.name -match "setup\.exe$" } | Select-Object -First 1
-    }
-    if (-not $asset) {
-        $asset = $release.assets | Where-Object { $_.name -match "windows.*(x64|amd64).*\.zip$" } | Select-Object -First 1
-    }
-    if (-not $asset) {
-        $asset = $release.assets | Where-Object { $_.name -match "\.zip$" -and $_.name -notmatch "darwin|linux|macos" } | Select-Object -First 1
-    }
-    if (-not $asset) {
-        $asset = $release.assets | Where-Object { $_.name -match "\.exe$" -and $_.name -notmatch "debug" } | Select-Object -First 1
-    }
-    if (-not $asset) { throw "No Windows installer or package was found in release $version." }
+    $selectedAsset = $null
+    $allAssets = @($release.assets)
 
-    Write-Status "info" "Asset: $($asset.name)"
+    foreach ($a in $allAssets) {
+        $n = [string]$a.name
+        if ($n -match "setup\.exe$" -and $n -match "(x64|amd64)") {
+            $selectedAsset = $a
+            break
+        }
+    }
+    if (-not $selectedAsset) {
+        foreach ($a in $allAssets) {
+            $n = [string]$a.name
+            if ($n -match "setup\.exe$") {
+                $selectedAsset = $a
+                break
+            }
+        }
+    }
+    if (-not $selectedAsset) {
+        foreach ($a in $allAssets) {
+            $n = [string]$a.name
+            if ($n -match "windows.*(x64|amd64).*\.zip$") {
+                $selectedAsset = $a
+                break
+            }
+        }
+    }
+    if (-not $selectedAsset) {
+        foreach ($a in $allAssets) {
+            $n = [string]$a.name
+            if ($n -match "\.zip$" -and $n -notmatch "darwin|linux|macos") {
+                $selectedAsset = $a
+                break
+            }
+        }
+    }
+    if (-not $selectedAsset) {
+        foreach ($a in $allAssets) {
+            $n = [string]$a.name
+            if ($n -match "\.exe$" -and $n -notmatch "debug") {
+                $selectedAsset = $a
+                break
+            }
+        }
+    }
+
+    if (-not $selectedAsset) { throw "No Windows installer or package was found in release $version." }
+
+    $assetName = [string]$selectedAsset.name
+    $assetUrl = [string]$selectedAsset.browser_download_url
+
+    Write-Status "info" "Asset: $assetName"
     Write-Joke
-    $installerFile = Join-Path $TempDir $asset.name
-    Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $installerFile -UseBasicParsing -Headers $headers
+    $installerFile = "$TempDir\$assetName"
+    Invoke-WebRequest -Uri $assetUrl -OutFile $installerFile -UseBasicParsing -Headers $headers
     if (-not (Test-Path $installerFile)) { throw "The release download did not produce a file." }
     $sizeMb = [Math]::Round((Get-Item $installerFile).Length / 1MB, 2)
     Write-Status "ok" "Downloaded $sizeMb MB"
@@ -222,13 +257,13 @@ try {
     Write-Step 4 6 "Install desktop application"
     $appExe = $null
 
-    if ($asset.name -match "\.zip$") {
+    if ($assetName -match "\.zip$") {
         Write-Status "info" "Extracting portable Windows archive..."
-        $extractDir = Join-Path $TempDir "extracted"
+        $extractDir = "$TempDir\extracted"
         Expand-Archive -Path $installerFile -DestinationPath $extractDir -Force
         $foundExe = Get-ChildItem -Path $extractDir -Filter "*.exe" -Recurse | Select-Object -First 1
         if ($foundExe) {
-            $destExe = Join-Path $CliDir "keyking-desktop.exe"
+            $destExe = "$CliDir\keyking-desktop.exe"
             Copy-Item -Path $foundExe.FullName -Destination $destExe -Force
             $appExe = $destExe
             Write-Status "ok" "Installed KeyKing Desktop binary: $destExe"
@@ -246,8 +281,8 @@ try {
 
     Write-Step 5 6 "Register CLI integrations"
     $possiblePaths = @(
-        Join-Path $CliDir "keyking-desktop.exe",
-        Join-Path $CliDir "keyking.exe",
+        "$CliDir\keyking-desktop.exe",
+        "$CliDir\keyking.exe",
         "$env:LOCALAPPDATA\$Product\Key King.exe",
         "$env:LOCALAPPDATA\Key King\Key King.exe",
         "$env:LOCALAPPDATA\Programs\$Product\Key King.exe",
@@ -272,15 +307,15 @@ try {
 
     # Ensure keyking-desktop.exe exists in CliDir for keyking dev command
     if ($appExe -and (Test-Path $appExe)) {
-        $cliDesktopExe = Join-Path $CliDir "keyking-desktop.exe"
+        $cliDesktopExe = "$CliDir\keyking-desktop.exe"
         if ($appExe -ne $cliDesktopExe) {
             Copy-Item -Path $appExe -Destination $cliDesktopExe -Force -ErrorAction SilentlyContinue
         }
     }
 
-    $keykingShim = Join-Path $CliDir "keyking.cmd"
-    $keykingPs1 = Join-Path $CliDir "keyking.ps1"
-    $keykingScript = Join-Path $CliDir "keyking"
+    $keykingShim = "$CliDir\keyking.cmd"
+    $keykingPs1 = "$CliDir\keyking.ps1"
+    $keykingScript = "$CliDir\keyking"
     
     # Download standalone keyking Node CLI script
     try {
@@ -300,7 +335,7 @@ exit $LASTEXITCODE
     Write-Status "ok" "Created keyking workspace CLI hub"
 
     # Claude wrappers
-    $claudeCmd = Join-Path $CliDir "keyking-claude.cmd"
+    $claudeCmd = "$CliDir\keyking-claude.cmd"
     @'
 @echo off
 setlocal
@@ -321,7 +356,7 @@ set EXIT_CODE=%ERRORLEVEL%
 endlocal & exit /b %EXIT_CODE%
 '@ | Set-Content -Path $claudeCmd -Encoding ASCII
 
-    $claudePs1 = Join-Path $CliDir "keyking-claude.ps1"
+    $claudePs1 = "$CliDir\keyking-claude.ps1"
     @'
 if (-not (Get-Command claude -ErrorAction SilentlyContinue)) {
     Write-Error "Claude Code CLI not found. Install it first: npm install -g @anthropic-ai/claude-code"
@@ -338,7 +373,7 @@ claude --settings '{"env":{"CLAUDE_CODE_USE_BEDROCK":"0","CLAUDE_CODE_USE_VERTEX
     Write-Status "ok" "Created keyking-claude command"
 
     # Aider wrappers
-    $aiderCmd = Join-Path $CliDir "keyking-aider.cmd"
+    $aiderCmd = "$CliDir\keyking-aider.cmd"
     @'
 @echo off
 setlocal
@@ -356,7 +391,7 @@ set EXIT_CODE=%ERRORLEVEL%
 endlocal & exit /b %EXIT_CODE%
 '@ | Set-Content -Path $aiderCmd -Encoding ASCII
 
-    $aiderPs1 = Join-Path $CliDir "keyking-aider.ps1"
+    $aiderPs1 = "$CliDir\keyking-aider.ps1"
     @'
 if (-not (Get-Command aider -ErrorAction SilentlyContinue)) {
     Write-Error "Aider CLI not found. Install it first: pip install aider-chat"
@@ -370,7 +405,7 @@ aider --openai-api-base $env:OPENAI_BASE_URL --openai-api-key $env:OPENAI_API_KE
     Write-Status "ok" "Created keyking-aider command"
 
     # Codex wrappers
-    $codexCmd = Join-Path $CliDir "keyking-codex.cmd"
+    $codexCmd = "$CliDir\keyking-codex.cmd"
     @'
 @echo off
 setlocal
@@ -391,7 +426,7 @@ set EXIT_CODE=%ERRORLEVEL%
 endlocal & exit /b %EXIT_CODE%
 '@ | Set-Content -Path $codexCmd -Encoding ASCII
 
-    $codexPs1 = Join-Path $CliDir "keyking-codex.ps1"
+    $codexPs1 = "$CliDir\keyking-codex.ps1"
     @'
 $ErrorActionPreference = "Stop"
 if (-not (Get-Command codex -ErrorAction SilentlyContinue)) {
@@ -411,7 +446,7 @@ exit $LASTEXITCODE
     Write-Status "ok" "Created keyking-codex command"
 
     # OpenCode wrappers
-    $opencodeCmd = Join-Path $CliDir "keyking-opencode.cmd"
+    $opencodeCmd = "$CliDir\keyking-opencode.cmd"
     @'
 @echo off
 setlocal
@@ -435,7 +470,7 @@ set EXIT_CODE=%ERRORLEVEL%
 endlocal & exit /b %EXIT_CODE%
 '@ | Set-Content -Path $opencodeCmd -Encoding ASCII
 
-    $opencodePs1 = Join-Path $CliDir "keyking-opencode.ps1"
+    $opencodePs1 = "$CliDir\keyking-opencode.ps1"
     @'
 $ErrorActionPreference = "Stop"
 if (-not (Get-Command opencode -ErrorAction SilentlyContinue)) {
