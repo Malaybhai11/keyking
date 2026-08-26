@@ -29,7 +29,9 @@ import {
   Crown,
   Star,
   X,
-  Menu
+  Menu,
+  Flame,
+  FolderGit2
 } from "lucide-react";
 
 export default function Home() {
@@ -232,12 +234,17 @@ console.log(response.choices[0].message.content);`
             </span>
           </div>
 
-          <div className="hidden md:flex items-center gap-8 font-display font-bold uppercase text-xs tracking-wider">
-            <a href="/docs" title="KeyKing Documentation" className="hover:text-[#ff2a85] transition-colors text-[#ff2a85]">Docs</a>
+          <div className="hidden md:flex items-center gap-6 font-display font-bold uppercase text-xs tracking-wider">
+            <a href="/#context-manager" title="AI Context Manager" className="hover:text-[#ff2a85] transition-colors flex items-center gap-1 text-[#ff2a85]">
+              <span>Context Engine</span>
+              <span className="bg-[#ff2a85] text-white text-[8px] px-1 py-0.2 font-black border border-black shadow-[1px_1px_0px_0px_rgba(0,0,0,1)]">BETA</span>
+            </a>
+            <a href="/docs" title="KeyKing Documentation" className="hover:text-[#ff2a85] transition-colors">Docs</a>
             <a href="/use-cases" title="KeyKing AI Use Cases" className="hover:text-[#ff2a85] transition-colors">Use Cases</a>
-            <a href="/#playground" title="KeyKing cURL Playground" className="hover:text-[#ff2a85] transition-colors">cURL Playground</a>
+            <a href="/#playground" title="KeyKing cURL Playground" className="hover:text-[#ff2a85] transition-colors">Playground</a>
+            <a href="/#catalog" title="Universal 255+ Providers" className="hover:text-[#ff2a85] transition-colors">255+ Catalog</a>
             <a href="/#pricing" className="hover:text-[#ff2a85] transition-colors">Pricing</a>
-            <a href="/#faq" className="hover:text-[#ff2a85] transition-colors">Developer FAQ</a>
+            <a href="/#faq" className="hover:text-[#ff2a85] transition-colors">FAQ</a>
           </div>
 
           <div className="flex items-center gap-3">
@@ -259,9 +266,14 @@ console.log(response.choices[0].message.content);`
               </summary>
               
               <div className="fixed top-[80px] left-4 right-4 border-[3px] border-black bg-[#fcf6e6] p-6 shadow-[8px_8px_0px_0px_#000] flex flex-col gap-6 font-display font-black uppercase text-lg tracking-wider z-[999999] overflow-y-auto max-h-[calc(100vh-100px)]">
+                <a href="/#context-manager" className="hover:text-[#ff2a85] transition-colors text-black border-[3px] border-black bg-white p-3 shadow-[4px_4px_0px_0px_#000] flex items-center justify-between">
+                  <span>Context Manager</span>
+                  <span className="bg-[#ff2a85] text-white text-[10px] px-1.5 py-0.5 border border-black">BETA</span>
+                </a>
                 <a href="/docs" className="hover:text-[#ff2a85] transition-colors text-black border-[3px] border-black bg-white p-3 shadow-[4px_4px_0px_0px_#000]">Docs</a>
                 <a href="/use-cases" className="hover:text-[#ff2a85] transition-colors text-black border-[3px] border-black bg-white p-3 shadow-[4px_4px_0px_0px_#000]">Use Cases</a>
-                <a href="/#playground" className="hover:text-[#ff2a85] transition-colors text-black border-[3px] border-black bg-white p-3 shadow-[4px_4px_0px_0px_#000]">cURL Playground</a>
+                <a href="/#playground" className="hover:text-[#ff2a85] transition-colors text-black border-[3px] border-black bg-white p-3 shadow-[4px_4px_0px_0px_#000]">Playground</a>
+                <a href="/#catalog" className="hover:text-[#ff2a85] transition-colors text-black border-[3px] border-black bg-white p-3 shadow-[4px_4px_0px_0px_#000]">255+ Model Catalog</a>
                 <a href="/#pricing" className="hover:text-[#ff2a85] transition-colors text-black border-[3px] border-black bg-white p-3 shadow-[4px_4px_0px_0px_#000]">Pricing</a>
                 <a href="/#faq" className="hover:text-[#ff2a85] transition-colors text-black border-[3px] border-black bg-white p-3 shadow-[4px_4px_0px_0px_#000]">Developer FAQ</a>
                 
@@ -553,6 +565,87 @@ console.log(response.choices[0].message.content);`
               </div>
             </NeoCard>
           ))}
+        </div>
+      </section>
+
+      {/* AI CONTEXT MANAGER SHOWCASE SECTION (BETA) */}
+      <section id="context-manager" className="max-w-7xl mx-auto px-4 md:px-8 py-16 border-t-[4px] border-black bg-white">
+        <div className="flex flex-col lg:flex-row items-start justify-between gap-8 mb-12">
+          <div>
+            <div className="flex items-center gap-2 mb-2">
+              <span className="bg-[#ff2a85] text-white text-xs font-black font-display uppercase px-2.5 py-0.5 border-2 border-black shadow-[2px_2px_0px_0px_rgba(0,0,0,1)]">
+                BETA FEATURE
+              </span>
+              <span className="bg-[#fde047] text-black text-xs font-black font-display uppercase px-2.5 py-0.5 border-2 border-black shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] flex items-center gap-1">
+                <Sparkles className="w-3.5 h-3.5 fill-black" /> Zero Repo Pollution
+              </span>
+            </div>
+            <h2 className="font-display font-black text-3xl sm:text-5xl uppercase tracking-tight text-black">
+              AI Context Manager & <br />Codebase Reverse-Engineering
+            </h2>
+            <p className="text-sm font-medium text-neutral-700 max-w-2xl mt-2">
+              Got a raw codebase with zero documentation? KeyKing scans your files, package manifests, and schemas to synthesize dense, zero-bloat architecture specs. When you drop markdown files or PRDs, AI strips conversational filler and prioritizes core invariants before sending to Claude, Cursor, or Aider.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap gap-3">
+            <a href="#playground">
+              <NeoButton variant="pink" size="md">
+                Explore Interactive Demo
+              </NeoButton>
+            </a>
+          </div>
+        </div>
+
+        {/* 3 Interactive Cards / Deep Dive */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          {/* Card 1 */}
+          <div className="p-6 border-[3px] border-black bg-[#fcf6e6] shadow-[6px_6px_0px_0px_#000] space-y-4">
+            <div className="w-10 h-10 bg-[#00e676] border-2 border-black flex items-center justify-center shadow-[2px_2px_0px_0px_#000]">
+              <Cpu className="w-5 h-5 text-black" />
+            </div>
+            <h3 className="font-display font-black text-xl uppercase">1. Auto Codebase Derivation</h3>
+            <p className="text-xs text-neutral-800 font-medium leading-relaxed">
+              No docs needed. KeyKing indexes directory structures, database schemas (Prisma, SQL), API routes, and core types into 3 dense architecture blueprints: <code>Architecture Overview</code>, <code>Data Models & Schema</code>, and <code>API Surface Map</code>.
+            </p>
+            <div className="bg-white border-2 border-black p-2 font-mono text-[10px] space-y-1">
+              <div className="text-[#ff2a85] font-bold">⚡ HIGH PRIORITY ARTIFACTS</div>
+              <div className="text-neutral-600">✔ Auto-derived in 850ms</div>
+              <div className="text-neutral-600">✔ Stored in OS User Profile</div>
+            </div>
+          </div>
+
+          {/* Card 2 */}
+          <div className="p-6 border-[3px] border-black bg-[#fde047] shadow-[6px_6px_0px_0px_#000] space-y-4">
+            <div className="w-10 h-10 bg-[#ff2a85] text-white border-2 border-black flex items-center justify-center shadow-[2px_2px_0px_0px_#000]">
+              <Flame className="w-5 h-5" />
+            </div>
+            <h3 className="font-display font-black text-xl uppercase">2. Zero-Bloat AI Debloating</h3>
+            <p className="text-xs text-neutral-800 font-medium leading-relaxed">
+              Drop architecture documents or PRDs. The AI removes conversational preambles, repetitive examples, and formatting fluff, cutting token consumption by up to <strong>80%</strong> and sorting by High/Medium/Low priority.
+            </p>
+            <div className="bg-white border-2 border-black p-2 font-mono text-[10px] space-y-1">
+              <div className="text-[#00e676] font-bold">🔥 -74% TOKENS SAVED</div>
+              <div className="text-neutral-600">✔ Strips boilerplate fluff</div>
+              <div className="text-neutral-600">✔ Dense markdown synthesis</div>
+            </div>
+          </div>
+
+          {/* Card 3 */}
+          <div className="p-6 border-[3px] border-black bg-[#00f0ff] shadow-[6px_6px_0px_0px_#000] space-y-4">
+            <div className="w-10 h-10 bg-black text-white border-2 border-black flex items-center justify-center shadow-[2px_2px_0px_0px_#000]">
+              <Terminal className="w-5 h-5 text-[#fde047]" />
+            </div>
+            <h3 className="font-display font-black text-xl uppercase">3. Auto-Primed Agent Launch</h3>
+            <p className="text-xs text-black font-medium leading-relaxed">
+              Run <code>keyking run</code> or <code>keyking claude</code>. KeyKing injects your active sprint goal, git branch context, and distilled high-priority artifacts directly into the agent's priming kick-off prompt.
+            </p>
+            <div className="bg-white border-2 border-black p-2 font-mono text-[10px] space-y-1">
+              <div className="text-black font-bold">👑 UNIVERSAL INTERCEPTOR</div>
+              <div className="text-neutral-600">✔ Claude Code • Aider • OpenCode</div>
+              <div className="text-neutral-600">✔ Zero config required</div>
+            </div>
+          </div>
         </div>
       </section>
 
