@@ -539,12 +539,17 @@ if ! command -v claude &> /dev/null; then
     exit 1
 fi
 export ANTHROPIC_BASE_URL="http://127.0.0.1:8787"
-export ANTHROPIC_API_KEY="kk-zero-config"
+if [ -z "${ANTHROPIC_API_KEY:-}" ]; then
+    export ANTHROPIC_API_KEY="kk-zero-config"
+fi
+export CLAUDE_CODE_USE_BEDROCK="0"
+export CLAUDE_CODE_USE_VERTEX="0"
 unset AWS_PROFILE
 unset AWS_ACCESS_KEY_ID
+unset AWS_SECRET_ACCESS_KEY
 unset AWS_REGION
 echo "👑 Routing Claude Code through KeyKing..."
-exec claude --settings '{"env":{"CLAUDE_CODE_USE_BEDROCK":"0","CLAUDE_CODE_USE_VERTEX":"0"}}' "$@"
+exec claude "$@"
 EOF
     cp "$TMP_DIR/keyking-claude" "$CLAUDE_WRAPPER_BASH"
     chmod +x "$CLAUDE_WRAPPER_BASH"
@@ -560,12 +565,15 @@ if %ERRORLEVEL% neq 0 (
     exit /b 1
 )
 set ANTHROPIC_BASE_URL=http://127.0.0.1:8787
-set ANTHROPIC_API_KEY=kk-zero-config
+if "%ANTHROPIC_API_KEY%"=="" set ANTHROPIC_API_KEY=kk-zero-config
+set CLAUDE_CODE_USE_BEDROCK=0
+set CLAUDE_CODE_USE_VERTEX=0
 set AWS_PROFILE=
 set AWS_ACCESS_KEY_ID=
+set AWS_SECRET_ACCESS_KEY=
 set AWS_REGION=
 echo 👑 Routing Claude Code through KeyKing...
-claude --settings "{\"env\":{\"CLAUDE_CODE_USE_BEDROCK\":\"0\",\"CLAUDE_CODE_USE_VERTEX\":\"0\"}}" %*
+claude %*
 endlocal
 EOF
     cp "$TMP_DIR/keyking-claude.cmd" "$CLAUDE_WRAPPER_CMD"
@@ -578,12 +586,15 @@ if (-not (Get-Command claude -ErrorAction SilentlyContinue)) {
     exit 1
 }
 $env:ANTHROPIC_BASE_URL="http://127.0.0.1:8787"
-$env:ANTHROPIC_API_KEY="kk-zero-config"
+if (-not $env:ANTHROPIC_API_KEY) { $env:ANTHROPIC_API_KEY="kk-zero-config" }
+$env:CLAUDE_CODE_USE_BEDROCK="0"
+$env:CLAUDE_CODE_USE_VERTEX="0"
 Remove-Item env:AWS_PROFILE -ErrorAction SilentlyContinue
 Remove-Item env:AWS_ACCESS_KEY_ID -ErrorAction SilentlyContinue
+Remove-Item env:AWS_SECRET_ACCESS_KEY -ErrorAction SilentlyContinue
 Remove-Item env:AWS_REGION -ErrorAction SilentlyContinue
 Write-Host "👑 Routing Claude Code through KeyKing..."
-claude --settings '{"env":{"CLAUDE_CODE_USE_BEDROCK":"0","CLAUDE_CODE_USE_VERTEX":"0"}}' $args
+claude @args
 EOF
     cp "$TMP_DIR/keyking-claude.ps1" "$CLAUDE_WRAPPER_PS1"
 
@@ -930,12 +941,17 @@ if ! command -v claude &> /dev/null; then
     exit 1
 fi
 export ANTHROPIC_BASE_URL="http://127.0.0.1:8787"
-export ANTHROPIC_API_KEY="kk-zero-config"
+if [ -z "${ANTHROPIC_API_KEY:-}" ]; then
+    export ANTHROPIC_API_KEY="kk-zero-config"
+fi
+export CLAUDE_CODE_USE_BEDROCK="0"
+export CLAUDE_CODE_USE_VERTEX="0"
 unset AWS_PROFILE
 unset AWS_ACCESS_KEY_ID
+unset AWS_SECRET_ACCESS_KEY
 unset AWS_REGION
 echo "👑 Routing Claude Code through KeyKing..."
-exec claude --settings '{"env":{"CLAUDE_CODE_USE_BEDROCK":"0","CLAUDE_CODE_USE_VERTEX":"0"}}' "$@"
+exec claude "$@"
 EOF
     if [ -w "$TARGET_BIN_DIR" ]; then
         mv "$TMP_DIR/keyking-claude" "$CLAUDE_WRAPPER"

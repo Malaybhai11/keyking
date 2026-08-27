@@ -346,12 +346,15 @@ if %ERRORLEVEL% neq 0 (
     exit /b 1
 )
 set ANTHROPIC_BASE_URL=http://127.0.0.1:8787
-set ANTHROPIC_API_KEY=kk-zero-config
+if "%ANTHROPIC_API_KEY%"=="" set ANTHROPIC_API_KEY=kk-zero-config
+set CLAUDE_CODE_USE_BEDROCK=0
+set CLAUDE_CODE_USE_VERTEX=0
 set AWS_PROFILE=
 set AWS_ACCESS_KEY_ID=
+set AWS_SECRET_ACCESS_KEY=
 set AWS_REGION=
 echo [KeyKing] Routing Claude Code through the local gateway...
-claude --settings "{\"env\":{\"CLAUDE_CODE_USE_BEDROCK\":\"0\",\"CLAUDE_CODE_USE_VERTEX\":\"0\"}}" %*
+claude %*
 set EXIT_CODE=%ERRORLEVEL%
 endlocal & exit /b %EXIT_CODE%
 '@ | Set-Content -Path $claudeCmd -Encoding ASCII
@@ -363,12 +366,15 @@ if (-not (Get-Command claude -ErrorAction SilentlyContinue)) {
     exit 1
 }
 $env:ANTHROPIC_BASE_URL="http://127.0.0.1:8787"
-$env:ANTHROPIC_API_KEY="kk-zero-config"
+if (-not $env:ANTHROPIC_API_KEY) { $env:ANTHROPIC_API_KEY="kk-zero-config" }
+$env:CLAUDE_CODE_USE_BEDROCK="0"
+$env:CLAUDE_CODE_USE_VERTEX="0"
 Remove-Item env:AWS_PROFILE -ErrorAction SilentlyContinue
 Remove-Item env:AWS_ACCESS_KEY_ID -ErrorAction SilentlyContinue
+Remove-Item env:AWS_SECRET_ACCESS_KEY -ErrorAction SilentlyContinue
 Remove-Item env:AWS_REGION -ErrorAction SilentlyContinue
 Write-Host "👑 Routing Claude Code through KeyKing..."
-claude --settings '{"env":{"CLAUDE_CODE_USE_BEDROCK":"0","CLAUDE_CODE_USE_VERTEX":"0"}}' $args
+claude @args
 '@ | Set-Content -Path $claudePs1 -Encoding ASCII
     Write-Status "ok" "Created keyking-claude command"
 

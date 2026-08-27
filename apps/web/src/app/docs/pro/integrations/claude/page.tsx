@@ -44,7 +44,7 @@ export default function ClaudeCodePage() {
  <li><strong>Local Proxy Redirection:</strong> Overrides <code>ANTHROPIC_BASE_URL</code> to <code>http://127.0.0.1:8787</code>.</li>
  <li><strong>Zero-Config Auth:</strong> Injects a placeholder <code>ANTHROPIC_API_KEY="kk-zero-config"</code>. KeyKing fulfills the request securely from the vault so your real keys are never exposed to the terminal session.</li>
  <li><strong>Cloud Bypass Prevention:</strong> Strips AWS credentials (<code>AWS_PROFILE</code>, <code>AWS_ACCESS_KEY_ID</code>) to prevent Claude Code from attempting to bypass the local proxy via Bedrock.</li>
- <li><strong>Provider Override:</strong> Forcefully injects CLI settings via <code>--settings</code> to explicitly disable Claude's native integrations for GCP Vertex and AWS Bedrock, guaranteeing traffic routes over standard REST APIs compatible with KeyKing.</li>
+ <li><strong>Provider Override:</strong> Forcefully injects environment overrides (<code>CLAUDE_CODE_USE_BEDROCK=0</code>, <code>CLAUDE_CODE_USE_VERTEX=0</code>) to explicitly disable Claude's native cloud provider fallbacks, guaranteeing traffic routes cleanly over standard REST APIs compatible with KeyKing.</li>
  <li><strong>Environment Isolation:</strong> Uses <code>exec</code> (Bash) and <code>setlocal</code> (Windows) to strictly confine overrides so your parent terminal session remains completely unaffected.</li>
  </ul>
  </div>

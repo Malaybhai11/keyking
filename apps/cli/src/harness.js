@@ -21,6 +21,8 @@ export async function launchHarness(harnessName, projectDir, projectConfig, task
     OPENAI_API_KEY: sessionKey,
     KEYKING_PROXY_URL: "http://127.0.0.1:8787",
     KEYKING_SESSION_KEY: sessionKey,
+    CLAUDE_CODE_USE_BEDROCK: "0",
+    CLAUDE_CODE_USE_VERTEX: "0",
   };
 
   // Clean AWS keys to prevent Claude Code defaulting to Bedrock
@@ -39,16 +41,7 @@ export async function launchHarness(harnessName, projectDir, projectConfig, task
         logInfo(`⚡ Automatic context injection enabled for workspace '${C.brightYellow}${projectConfig.name}${C.reset}'`);
       }
       
-      const args = [
-        "--settings",
-        JSON.stringify({
-          env: {
-            CLAUDE_CODE_USE_BEDROCK: "0",
-            CLAUDE_CODE_USE_VERTEX: "0"
-          }
-        }),
-        ...extraArgs
-      ];
+      const args = [...extraArgs];
 
       return spawnHarness("claude", args, { cwd: projectDir, env });
     }
