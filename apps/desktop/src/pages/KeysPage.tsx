@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react'
+import { createPortal } from 'react-dom'
 import { Plus, Trash2, Eye, EyeOff, Shield, CheckCircle, Loader, KeySquare, Copy, Check, X, Lock, BookOpen, ChevronDown } from 'lucide-react'
 import { invoke } from '@tauri-apps/api/core'
+import { useToast } from '../contexts/ToastContext'
 
 interface KeyEntry {
   id: string
@@ -45,6 +47,7 @@ const LEGACY_PROVIDERS = [
 ]
 
 export default function KeysPage() {
+  const toast = useToast()
   const [keys, setKeys] = useState<KeyEntry[]>([])
   const [catalog, setCatalog] = useState<CatalogEntry[]>([])
   const [showAdd, setShowAdd] = useState(false)
@@ -68,12 +71,20 @@ export default function KeysPage() {
   const [copied, setCopied] = useState(false)
   const [showGuide, setShowGuide] = useState(false)
   const [isDropdownOpen, setIsDropdownOpen] = useState(false)
+  const [copiedId, setCopiedId] = useState<string | null>(null)
 
   const legacyLower = new Set(LEGACY_PROVIDERS.map(p => p.toLowerCase()))
   const mergedProviders = [
     ...LEGACY_PROVIDERS,
     ...catalog.filter(c => !legacyLower.has(c.id.toLowerCase())).map(c => c.id)
   ]
+
+  const copyKey = (id: string, masked: string) => {
+    navigator.clipboard.writeText(masked)
+    setCopiedId(id)
+    toast.success('Key Copied', 'Masked key copied to clipboard')
+    setTimeout(() => setCopiedId(null), 2000)
+  }
 
   const loadKeys = async () => {
     try {
@@ -106,9 +117,10 @@ export default function KeysPage() {
           await loadKeys()
           setNewKey('')
           setShowAdd(false)
+          toast.success('Key Encrypted & Saved', `Stored ${newProvider} API key securely`)
         } catch (err) {
           console.error('Failed to add key:', err)
-          alert(`Failed to add key: ${err}`)
+          toast.error('Failed to add key', String(err))
         } finally {
           setIsEncrypting(false)
         }
@@ -125,8 +137,10 @@ export default function KeysPage() {
     try {
       await invoke('remove_key', { id })
       await loadKeys()
+      toast.info('Key Removed', 'API key erased from local encrypted vault')
     } catch (err) {
       console.error('Failed to remove key:', err)
+      toast.error('Failed to remove key', String(err))
     }
   }
 
@@ -412,10 +426,10 @@ export default function KeysPage() {
         </div>
       )}
 
-      {/* Export Modal */}
-      {showExport && (
-        <div className="fixed inset-0 bg-neo-dark/80 backdrop-blur-sm flex items-center justify-center z-50 animate-fade-in">
-          <div className="bg-white border-4 border-neo-dark p-8 w-[560px] max-h-[90vh] overflow-y-auto shadow-neo-xl space-y-6 relative overflow-hidden">
+      {/* Export Modal (Full Window Portal) */}
+      {showExport && createPortal(
+        <div className="fixed inset-0 z-[99999] w-screen h-screen bg-black/75 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="bg-white border-4 border-neo-dark p-8 w-[560px] max-h-[90vh] overflow-y-auto shadow-neo-xl space-y-6 relative overflow-hidden animate-scale-up">
 
             {/* Header */}
             <div className="flex items-center justify-between relative z-10">
@@ -581,7 +595,8 @@ export async function POST(req: Request) {
               </div>
             )}
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       <div className="flex items-center justify-between">
@@ -796,6 +811,13 @@ export async function POST(req: Request) {
                   </td>
                   <td className="py-4 px-6">
                     <div className="flex items-center justify-end gap-3">
+                      <button
+                        onClick={() => copyKey(key.id, key.masked_key)}
+                        className="p-2 bg-neo-yellow border-2 border-neo-dark shadow-neo-sm hover:-translate-y-1 transition-all text-neo-dark cursor-pointer"
+                        title="Copy masked key"
+                      >
+                        {copiedId === key.id ? <Check className="w-5 h-5" /> : <Copy className="w-5 h-5" />}
+                      </button>
                       <button
                         onClick={() => validateKey(key.id)}
                         disabled={validatingId === key.id}

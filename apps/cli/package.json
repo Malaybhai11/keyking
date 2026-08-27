@@ -3,7 +3,12 @@
   "version": "4.0.0",
   "description": "KeyKing Helper CLI — Terminal-First Workspace Hub & AI Harness Manager",
   "bin": {
-    "keyking": "./bin/keyking.js"
+    "keyking": "./bin/keyking.js",
+    "keyking-claude": "./bin/keyking-claude.js",
+    "keyking-aider": "./bin/keyking-aider.js",
+    "keyking-cursor": "./bin/keyking-cursor.js",
+    "keyking-opencode": "./bin/keyking-opencode.js",
+    "keyking-codex": "./bin/keyking-codex.js"
   },
   "main": "./src/index.js",
   "type": "module",

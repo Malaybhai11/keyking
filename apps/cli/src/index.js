@@ -6,8 +6,8 @@ import fs from "node:fs";
 import { banner, box, logSuccess, logInfo, logWarn, logError, C } from "./ui.js";
 import { checkProxyHealth, startGateway } from "./proxy.js";
 import { listProjects, findProjectForPath, registerProject, deleteProject } from "./project.js";
-import { synthesizeContext, detectTechStack } from "./context.js";
 import { listProjectArtifacts, saveArtifact, deleteArtifact } from "./artifacts.js";
+import { syncOpencodeConfig } from "./opencode.js";
 import { launchHarness } from "./harness.js";
 
 export async function main(args = process.argv.slice(2)) {
@@ -48,6 +48,21 @@ export async function main(args = process.argv.slice(2)) {
   if (command === "codex") {
     if (!project) project = registerProject(process.cwd());
     return launchHarness("codex", project.path, project, "", args.slice(1));
+  }
+
+  if (command === "cursor") {
+    if (!project) project = registerProject(process.cwd());
+    return launchHarness("cursor", project.path, project, "", args.slice(1));
+  }
+
+  if (command === "setup-cursor" || command === "cursor-setup") {
+    await printCursorSetupGuide();
+    return;
+  }
+
+  if (command === "setup-opencode" || command === "opencode-setup") {
+    await printOpencodeSetupGuide();
+    return;
   }
 
   if (command === "init") {
@@ -120,9 +135,15 @@ async function runInteractiveMenu() {
       }
       case "3": {
         if (!project) project = registerProject(process.cwd());
-        const ctx = synthesizeContext(project.path, project);
+        const arts = listProjectArtifacts(project.id);
         console.log(`\n${C.dim}───────────────────────────────────────────────${C.reset}`);
-        console.log(ctx);
+        console.log(`${C.bold}👑 Active Workspace Overview:${C.reset} ${C.brightYellow}${project.name}${C.reset}`);
+        console.log(`  • ${C.bold}Path:${C.reset} ${project.path}`);
+        console.log(`  • ${C.bold}Detected Stack:${C.reset} ${project.tech_stack || "General Codebase"}`);
+        console.log(`  • ${C.bold}Default Harness:${C.reset} ${project.default_harness || "claude"}`);
+        console.log(`  • ${C.bold}Preferred Model:${C.reset} ${project.preferred_model || "claude-3-7-sonnet"}`);
+        console.log(`  • ${C.bold}Active Goal:${C.reset} ${project.active_goal || "General development"}`);
+        console.log(`  • ${C.bold}Stored Artifacts:${C.reset} ${arts.length} saved (HIGH priority automatically injected on turn 1)`);
         console.log(`${C.dim}───────────────────────────────────────────────${C.reset}`);
         break;
       }
@@ -175,6 +196,68 @@ async function promptLaunchHarness(project) {
   });
 }
 
+async function printCursorSetupGuide() {
+  const health = await checkProxyHealth();
+
+  console.log(`\n${C.bold}${C.brightYellow}👑 KEYKING → CURSOR ZERO-TRUST INTEGRATION GUIDE${C.reset}\n`);
+
+  if (health.online) {
+    logSuccess(`KeyKing Local Gateway is ONLINE at http://127.0.0.1:8787 (${health.modelsCount} models loaded)`);
+  } else {
+    logWarn("KeyKing Local Gateway is currently OFFLINE. Start it with: keyking dev");
+  }
+
+  console.log(`
+${C.bold}How Cursor works with KeyKing / OmniRouter:${C.reset}
+Cursor connects to custom local gateways via OpenAI-compatible endpoints.
+Configure Cursor in 3 quick steps:
+
+  ${C.bold}1.${C.reset} Open Cursor → Settings (${C.dim}Cmd/Ctrl + ,${C.reset}) → ${C.bold}Models${C.reset}
+  ${C.bold}2.${C.reset} Enable ${C.brightYellow}“Override OpenAI Base URL”${C.reset} and set to:
+       ${C.bold}http://127.0.0.1:8787/v1${C.reset}   ${C.dim}(the /v1 suffix is required)${C.reset}
+  ${C.bold}3.${C.reset} Set ${C.brightYellow}OpenAI API Key${C.reset} to:
+       ${C.bold}kk-zero-config${C.reset}
+  ${C.bold}4.${C.reset} Enable or add model names under “Models”:
+       ${C.brightCyan}claude-3-7-sonnet, gpt-4o, deepseek-chat, llama-3.3-70b-versatile, gemini-2.5-pro${C.reset}
+  ${C.bold}5.${C.reset} Open AI Chat (${C.dim}Cmd/Ctrl + L${C.reset}) or inline edit (${C.dim}Cmd/Ctrl + K${C.reset}) to code!
+
+${C.bold}Quick Workspace Launch:${C.reset}
+  Run ${C.brightGreen}keyking cursor${C.reset} or ${C.brightGreen}keyking-cursor [folder]${C.reset} to open any project in Cursor!
+`);
+}
+
+async function printOpencodeSetupGuide() {
+  const health = await checkProxyHealth();
+
+  console.log(`\n${C.bold}${C.brightYellow}👑 KEYKING → OPENCODE ZERO-TRUST INTEGRATION SETUP${C.reset}\n`);
+
+  if (health.online) {
+    logSuccess(`KeyKing Local Gateway is ONLINE at http://127.0.0.1:8787 (${health.modelsCount} models loaded)`);
+  } else {
+    logWarn("KeyKing Local Gateway is currently OFFLINE. Start it with: keyking dev");
+  }
+
+  try {
+    const syncResult = await syncOpencodeConfig();
+    logSuccess(`Synchronized OpenCode config at ${syncResult.configPath}`);
+    logInfo(`Provider 'keyking' registered with ${syncResult.modelCount} models pointing to http://127.0.0.1:8787/v1`);
+    logInfo(`Default active model set to: ${C.brightYellow}${syncResult.defaultModel}${C.reset}`);
+  } catch (err) {
+    logError(`Failed to sync OpenCode config: ${err.message}`);
+  }
+
+  console.log(`
+${C.bold}How OpenCode works with KeyKing:${C.reset}
+OpenCode automatically uses the \`keyking\` provider and routes all code queries through your local zero-trust vault.
+
+${C.bold}Run OpenCode with KeyKing:${C.reset}
+  • ${C.brightGreen}keyking opencode${C.reset} or ${C.brightGreen}keyking-opencode${C.reset}  (Uses KeyKing gateway with auto-synced models)
+  • ${C.brightGreen}opencode -m keyking/claude-3-7-sonnet${C.reset}
+  • ${C.brightGreen}opencode -m keyking/gpt-4o${C.reset}
+  • ${C.brightGreen}opencode -m keyking/deepseek-chat${C.reset}
+`);
+}
+
 function printHelp() {
   console.log(`
 ${C.bold}${C.brightYellow}👑 KEYKING HELPER CLI (v4.0.0)${C.reset}
@@ -185,12 +268,18 @@ ${C.bold}USAGE:${C.reset}
   keyking dev                 Start KeyKing Desktop App & Local Gateway (:8787)
   keyking init [name]         Register current project in KeyKing central store
   keyking run [task]          Launch default harness with primed context
+  keyking cursor [folder]     Open Cursor in workspace with KeyKing rules
+  keyking setup-cursor        Print Cursor setup guide & verify proxy connection
+  keyking opencode [args...]  Launch OpenCode routed through KeyKing
+  keyking setup-opencode      Auto-configure OpenCode to use KeyKing models
   keyking claude [args...]    Launch Claude Code routed through KeyKing
   keyking aider [args...]     Launch Aider routed through KeyKing
-  keyking opencode [args...]  Launch OpenCode routed through KeyKing
   keyking codex [args...]     Launch Codex routed through KeyKing
   keyking status              Check proxy connection & active models
   keyking --help              Show this help message
+
+${C.bold}STANDALONE BINARIES:${C.reset}
+  keyking-cursor, keyking-claude, keyking-aider, keyking-opencode, keyking-codex
 
 ${C.bold}STORAGE LOCATION:${C.reset}
   ~/.local/share/com.keyking.desktop/projects.json (Zero project dotfiles)

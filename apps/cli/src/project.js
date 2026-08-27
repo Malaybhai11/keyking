@@ -1,9 +1,6 @@
-// apps/cli/src/project.js — Zero-Footprint Workspace Management via Centralized com.keyking.desktop Store
-
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { detectTechStack, synthesizeContext } from "./context.js";
 
 export function getCentralDataDir() {
   const home = os.homedir();
@@ -54,10 +51,18 @@ export function findProjectForPath(targetPath = process.cwd()) {
   return bestMatch;
 }
 
+function getInitialTechStack(dir) {
+  if (fs.existsSync(path.join(dir, "Cargo.toml"))) return "Rust / Cargo";
+  if (fs.existsSync(path.join(dir, "package.json"))) return "Node.js";
+  if (fs.existsSync(path.join(dir, "pyproject.toml")) || fs.existsSync(path.join(dir, "requirements.txt"))) return "Python";
+  if (fs.existsSync(path.join(dir, "go.mod"))) return "Go";
+  return "General Codebase";
+}
+
 export function registerProject(targetDir = process.cwd(), name = null, harness = "claude") {
   const resolvedDir = path.resolve(targetDir);
   const projectName = name || path.basename(resolvedDir);
-  const stack = detectTechStack(resolvedDir);
+  const stack = getInitialTechStack(resolvedDir);
   const projects = listProjects();
 
   const now = Math.floor(Date.now() / 1000);

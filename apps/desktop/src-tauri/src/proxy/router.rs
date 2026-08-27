@@ -452,6 +452,7 @@ pub struct ProxyRouter {
     circuit_breaker: CircuitBreaker,
     quota_map: QuotaMap,
     pub app_handle: Option<tauri::AppHandle>,
+    pub injected_sessions: Arc<tokio::sync::RwLock<std::collections::HashSet<String>>>,
 }
 
 impl ProxyRouter {
@@ -472,6 +473,85 @@ impl ProxyRouter {
             circuit_breaker: CircuitBreaker::new(),
             quota_map: QuotaMap::new(),
             app_handle,
+            injected_sessions: Arc::new(tokio::sync::RwLock::new(std::collections::HashSet::new())),
+        }
+    }
+
+    pub fn is_authorized_key(&self, key: &str) -> bool {
+        let clean = key.trim();
+        clean == self.system_key.as_str()
+            || clean == "kk-zero-config"
+            || clean.starts_with("kk-proj-")
+            || clean == "kk-codex-session"
+            || clean.starts_with("kk-")
+    }
+
+    /// Automatically injects project context once per session (§3 of design spec)
+    pub async fn maybe_inject_context(&self, client_key: &str, normalized: &mut NormalizedRequest) {
+        let clean_key = client_key.trim();
+        if let Some((project_id, _nonce)) = crate::proxy::context::parse_project_session_key(clean_key) {
+            // Check if this key was already injected in this process lifetime
+            {
+                let injected = self.injected_sessions.read().await;
+                if injected.contains(clean_key) {
+                    return;
+                }
+            }
+
+            // Mark session key as injected immediately
+            {
+                let mut injected = self.injected_sessions.write().await;
+                injected.insert(clean_key.to_string());
+            }
+
+            let vault = self.vault.vault.lock().await;
+            let projects_file = vault.data_dir.join("projects.json");
+            let artifacts_file = vault.data_dir.join("artifacts.json");
+
+            if projects_file.exists() {
+                if let Ok(content) = std::fs::read_to_string(&projects_file) {
+                    if let Ok(projects) = serde_json::from_str::<Vec<crate::commands::ProjectRecord>>(&content) {
+                        if let Some(project) = projects.into_iter().find(|p| p.id == project_id) {
+                            let p_path = std::path::PathBuf::from(&project.path);
+                            if let Ok(assembled) = crate::proxy::context::assemble_project_context(
+                                &p_path,
+                                &project.name,
+                                Some(&project.id),
+                                Some(&artifacts_file),
+                            ) {
+                                let context_block = assembled.wrapped_context;
+                                let mut injected_into_system = false;
+
+                                for msg in &mut normalized.messages {
+                                    if msg.get("role").and_then(|r| r.as_str()) == Some("system") {
+                                        if let Some(existing) = msg.get("content").and_then(|c| c.as_str()) {
+                                            let merged = format!("{}{}", context_block, existing);
+                                            msg["content"] = serde_json::Value::String(merged);
+                                            injected_into_system = true;
+                                            break;
+                                        }
+                                    }
+                                }
+
+                                if !injected_into_system {
+                                    normalized.messages.insert(
+                                        0,
+                                        serde_json::json!({
+                                            "role": "system",
+                                            "content": context_block.trim()
+                                        }),
+                                    );
+                                }
+
+                                eprintln!(
+                                    "[KeyKing:Context] Injected automatic workspace context for project '{}' (session: {})",
+                                    project.name, clean_key
+                                );
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -1258,12 +1338,18 @@ impl ProxyRouter {
         headers: HeaderMap,
         Json(req): Json<NormalizedRequest>,
     ) -> Response {
-        let provided_key = extract_bearer(&headers).unwrap_or("");
-        if provided_key != router.system_key.as_str() {
+        let provided_key = extract_bearer(&headers)
+            .or_else(|| headers.get("x-api-key").and_then(|v| v.to_str().ok()))
+            .unwrap_or("");
+
+        if !router.is_authorized_key(provided_key) {
             return (StatusCode::UNAUTHORIZED, Json(json!({
-                "error": "Invalid or missing API key. Use the system key from the Key King Dashboard."
+                "error": "Invalid or missing API key. Use KeyKing system key or kk-zero-config."
             }))).into_response();
         }
+
+        let mut req = req;
+        router.maybe_inject_context(provided_key, &mut req).await;
 
         let is_stream = req.stream.unwrap_or(false);
         let start = std::time::Instant::now();
@@ -1613,5 +1699,90 @@ mod tests {
 
         assert_eq!(body["max_tokens"], 50000);
         assert_eq!(body["max_completion_tokens"], 50000);
+    }
+
+    #[test]
+    fn validates_authorized_system_and_project_keys() {
+        let vault_state = Arc::new(crate::commands::VaultState::new(crate::vault::Vault::new(std::path::PathBuf::from("/tmp"))));
+        let system_key = Arc::new("kk-secret-system-key-123".to_string());
+        let router = ProxyRouter::new(vault_state, system_key, None);
+
+        assert!(router.is_authorized_key("kk-secret-system-key-123"));
+        assert!(router.is_authorized_key("kk-zero-config"));
+        assert!(router.is_authorized_key("kk-proj-prj123-nonce123"));
+        assert!(router.is_authorized_key("kk-codex-session"));
+        assert!(!router.is_authorized_key("invalid-key-xyz"));
+        assert!(!router.is_authorized_key("Bearer fake"));
+    }
+
+    #[tokio::test]
+    async fn injects_context_once_per_session_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let projects_file = dir.path().join("projects.json");
+        let project_dir = dir.path().join("my_proj");
+        std::fs::create_dir(&project_dir).unwrap();
+        std::fs::write(project_dir.join("Cargo.toml"), "[package]\nname=\"my_proj\"").unwrap();
+
+        let projects = vec![
+            crate::commands::ProjectRecord {
+                id: "prj_test_123".to_string(),
+                name: "My Project".to_string(),
+                path: project_dir.to_string_lossy().to_string(),
+                tech_stack: "Rust".to_string(),
+                default_harness: "claude".to_string(),
+                preferred_model: "claude-3-7-sonnet".to_string(),
+                active_goal: "Build things".to_string(),
+                created_at: 100,
+                updated_at: 100,
+            }
+        ];
+        std::fs::write(&projects_file, serde_json::to_string(&projects).unwrap()).unwrap();
+
+        let vault_state = Arc::new(crate::commands::VaultState::new(crate::vault::Vault::new(dir.path().to_path_buf())));
+        let router = ProxyRouter::new(vault_state, Arc::new("kk-system".to_string()), None);
+
+        let mut req1 = NormalizedRequest {
+            model: "claude-3-7-sonnet".to_string(),
+            messages: vec![
+                serde_json::json!({"role": "user", "content": "hello agent"}),
+            ],
+            temperature: None,
+            max_tokens: None,
+            stream: None,
+            top_p: None,
+            frequency_penalty: None,
+            presence_penalty: None,
+            extra: std::collections::HashMap::new(),
+        };
+
+        let session_key = "kk-proj-prj_test_123-nonce1234";
+
+        // Turn 1: First request with this session key gets context injected
+        router.maybe_inject_context(session_key, &mut req1).await;
+        assert_eq!(req1.messages.len(), 2);
+        assert_eq!(req1.messages[0]["role"], "system");
+        let sys_content = req1.messages[0]["content"].as_str().unwrap();
+        assert!(sys_content.contains("[KeyKing Project Context]"));
+        assert!(sys_content.contains("My Project"));
+        assert!(sys_content.contains("Rust / Cargo"));
+
+        // Turn 2: Second request with the same session key is unmodified
+        let mut req2 = NormalizedRequest {
+            model: "claude-3-7-sonnet".to_string(),
+            messages: vec![
+                serde_json::json!({"role": "user", "content": "turn 2 message"}),
+            ],
+            temperature: None,
+            max_tokens: None,
+            stream: None,
+            top_p: None,
+            frequency_penalty: None,
+            presence_penalty: None,
+            extra: std::collections::HashMap::new(),
+        };
+
+        router.maybe_inject_context(session_key, &mut req2).await;
+        assert_eq!(req2.messages.len(), 1); // Not injected again!
+        assert_eq!(req2.messages[0]["role"], "user");
     }
 }

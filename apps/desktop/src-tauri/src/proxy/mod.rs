@@ -4,6 +4,7 @@ pub mod router;
 pub mod anthropic;
 pub mod responses;
 pub mod catalog;
+pub mod context;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RoutingEvent {

@@ -1,7 +1,7 @@
 use axum::response::sse::{Event, Sse};
 use axum::{
     extract::State,
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::IntoResponse,
     response::Response,
 };
@@ -173,8 +173,34 @@ fn translate_anthropic_messages(msgs: &[serde_json::Value]) -> Vec<serde_json::V
 
 pub async fn handle_anthropic_messages(
     State(router): State<Arc<ProxyRouter>>,
+    headers: HeaderMap,
     req_body: axum::extract::Json<serde_json::Value>,
 ) -> Response {
+    let client_key = headers
+        .get("x-api-key")
+        .and_then(|v| v.to_str().ok())
+        .or_else(|| {
+            headers
+                .get("authorization")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|a| a.strip_prefix("Bearer "))
+        })
+        .unwrap_or("");
+
+    if !router.is_authorized_key(client_key) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            axum::Json(json!({
+                "type": "error",
+                "error": {
+                    "type": "authentication_error",
+                    "message": "Invalid or missing API key. Use KeyKing system key or kk-zero-config."
+                }
+            })),
+        )
+            .into_response();
+    }
+
     let raw = req_body.0;
     
     let mut messages: Vec<serde_json::Value> = Vec::new();
@@ -221,6 +247,8 @@ pub async fn handle_anthropic_messages(
         presence_penalty: None,
         extra: std::collections::HashMap::new(),
     };
+
+    router.maybe_inject_context(client_key, &mut normalized).await;
     
     if let Some(tools) = raw.get("tools").and_then(|t| t.as_array()) {
         let mut mapped_tools = Vec::new();

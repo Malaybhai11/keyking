@@ -46,9 +46,12 @@ export {
 export { decryptVault } from "./vault.js";
 export { resolveProvider } from "./router.js";
 
+import { CircuitBreaker, QuotaMap } from "./quota.js";
+
 // ─── Default Config ──────────────────────────────────────────────────────────
 
-const DEFAULT_TIMEOUT = 900_000; // 15 minutes default for long-thinking reasoning models
+const DEFAULT_TIMEOUT = 60_000; // 60s per attempt timeout default
+const DEFAULT_OVERALL_TIMEOUT = 120_000; // 2 minutes total cascade deadline
 const DEFAULT_MAX_RETRIES = 3;
 
 // ─── Completions API ─────────────────────────────────────────────────────────
@@ -56,21 +59,30 @@ const DEFAULT_MAX_RETRIES = 3;
 class Completions {
   private readonly getEntries: () => Promise<VaultEntry[]>;
   private readonly timeout: number;
+  private readonly overallTimeout: number;
   private readonly maxRetries: number;
   private readonly debug: boolean;
   private readonly routingRules?: RoutingRule[];
+  private readonly circuitBreaker: CircuitBreaker;
+  private readonly quotaMap: QuotaMap;
 
   constructor(
     getEntries: () => Promise<VaultEntry[]>,
     timeout: number,
+    overallTimeout: number,
     maxRetries: number,
     debug: boolean,
+    circuitBreaker: CircuitBreaker,
+    quotaMap: QuotaMap,
     routingRules?: RoutingRule[]
   ) {
     this.getEntries = getEntries;
     this.timeout = timeout;
+    this.overallTimeout = overallTimeout;
     this.maxRetries = maxRetries;
     this.debug = debug;
+    this.circuitBreaker = circuitBreaker;
+    this.quotaMap = quotaMap;
     this.routingRules = routingRules;
   }
 
@@ -100,9 +112,12 @@ class Completions {
 
     return routeRequest(request, entries, {
       timeout: this.timeout,
+      overallTimeout: this.overallTimeout,
       maxRetries: this.maxRetries,
       debug: this.debug,
       routingRules: this.routingRules,
+      circuitBreaker: this.circuitBreaker,
+      quotaMap: this.quotaMap,
     });
   }
 }
@@ -115,11 +130,23 @@ class Chat {
   constructor(
     getEntries: () => Promise<VaultEntry[]>,
     timeout: number,
+    overallTimeout: number,
     maxRetries: number,
     debug: boolean,
+    circuitBreaker: CircuitBreaker,
+    quotaMap: QuotaMap,
     routingRules?: RoutingRule[]
   ) {
-    this.completions = new Completions(getEntries, timeout, maxRetries, debug, routingRules);
+    this.completions = new Completions(
+      getEntries,
+      timeout,
+      overallTimeout,
+      maxRetries,
+      debug,
+      circuitBreaker,
+      quotaMap,
+      routingRules
+    );
   }
 }
 
@@ -149,6 +176,8 @@ export class KeyKing {
   private readonly vaultString: string;
   private readonly password: string;
   private readonly debug: boolean;
+  private readonly circuitBreaker = new CircuitBreaker();
+  private readonly quotaMap = new QuotaMap();
 
   /** Cached decrypted vault entries (lazy decryption). */
   private cachedEntries: Promise<VaultEntry[]> | null = null;
@@ -175,14 +204,18 @@ export class KeyKing {
     this.debug = config.debug ?? false;
 
     const timeout = config.timeout ?? DEFAULT_TIMEOUT;
+    const overallTimeout = config.overallTimeout ?? DEFAULT_OVERALL_TIMEOUT;
     const maxRetries = config.maxRetries ?? DEFAULT_MAX_RETRIES;
 
     // Bind the lazy getter so vault is decrypted on first use, not at construction
     this.chat = new Chat(
       () => this.getEntries(),
       timeout,
+      overallTimeout,
       maxRetries,
       this.debug,
+      this.circuitBreaker,
+      this.quotaMap,
       config.routingRules
     );
   }

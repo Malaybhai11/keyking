@@ -289,12 +289,21 @@ pub async fn handle_responses(
         .unwrap_or(DEFAULT_CODEX_MODEL_ALIAS)
         .to_string();
 
-    let (normalized, registry) = match normalize_responses_request(&raw) {
+    let client_key = headers
+        .get("authorization")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .or_else(|| headers.get("x-api-key").and_then(|value| value.to_str().ok()))
+        .unwrap_or("");
+
+    let (mut normalized, registry) = match normalize_responses_request(&raw) {
         Ok(result) => result,
         Err(message) => {
             return api_error(StatusCode::BAD_REQUEST, "invalid_request", &message);
         }
     };
+
+    router.maybe_inject_context(client_key, &mut normalized).await;
 
     let (upstream, event_id, provider) = match router.get_raw_stream(&normalized).await {
         Ok(result) => result,
@@ -349,11 +358,16 @@ fn authorized_codex_request(headers: &HeaderMap, system_key: &str) -> bool {
         .get("authorization")
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "))
+        .or_else(|| headers.get("x-api-key").and_then(|value| value.to_str().ok()))
     else {
         return false;
     };
 
-    value == system_key || value == KEYKING_CODEX_WRAPPER_KEY
+    value == system_key
+        || value == KEYKING_CODEX_WRAPPER_KEY
+        || value == "kk-zero-config"
+        || value.starts_with("kk-proj-")
+        || value.starts_with("kk-")
 }
 
 fn api_error(status: StatusCode, code: &str, message: &str) -> Response {

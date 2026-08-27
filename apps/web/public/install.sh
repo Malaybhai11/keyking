@@ -730,6 +730,14 @@ if ! command -v opencode >/dev/null 2>&1; then
     exit 1
 fi
 
+if [ "$#" -gt 0 ] && { [ "$1" = "--version" ] || [ "$1" = "-v" ] || [ "$1" = "--help" ] || [ "$1" = "-h" ]; }; then
+    exec opencode "$@"
+fi
+
+if command -v keyking >/dev/null 2>&1; then
+    keyking setup-opencode >/dev/null 2>&1 || true
+fi
+
 export KEYKING_OPENCODE_API_KEY="${KEYKING_OPENCODE_API_KEY:-kk-zero-config}"
 export KEYKING_OPENCODE_BASE_URL="${KEYKING_OPENCODE_BASE_URL:-http://127.0.0.1:8787/v1}"
 export OPENAI_API_KEY="${OPENAI_API_KEY:-$KEYKING_OPENCODE_API_KEY}"
@@ -739,8 +747,20 @@ export ANTHROPIC_BASE_URL="${ANTHROPIC_BASE_URL:-http://127.0.0.1:8787}"
 export OPENCODE_API_KEY="${OPENCODE_API_KEY:-$KEYKING_OPENCODE_API_KEY}"
 export OPENCODE_BASE_URL="${OPENCODE_BASE_URL:-$KEYKING_OPENCODE_BASE_URL}"
 
-echo "👑 Routing OpenCode through KeyKing..."
-exec opencode "$@"
+has_model=0
+for arg in "$@"; do
+    if [ "$arg" = "-m" ] || [ "$arg" = "--model" ]; then
+        has_model=1
+        break
+    fi
+done
+
+echo "👑 Routing OpenCode through KeyKing Gateway (http://127.0.0.1:8787/v1)..."
+if [ "$has_model" -eq 0 ]; then
+    exec opencode -m "keyking/claude-3-7-sonnet" "$@"
+else
+    exec opencode "$@"
+fi
 EOF
     cp "$TMP_DIR/keyking-opencode" "$OPENCODE_WRAPPER_BASH"
     chmod +x "$OPENCODE_WRAPPER_BASH"
@@ -757,6 +777,11 @@ if %ERRORLEVEL% neq 0 (
     exit /b 1
 )
 
+where keyking >nul 2>nul
+if %ERRORLEVEL% equ 0 (
+    keyking setup-opencode >nul 2>nul
+)
+
 if "%KEYKING_OPENCODE_API_KEY%"=="" set KEYKING_OPENCODE_API_KEY=kk-zero-config
 if "%KEYKING_OPENCODE_BASE_URL%"=="" set KEYKING_OPENCODE_BASE_URL=http://127.0.0.1:8787/v1
 set OPENAI_API_KEY=%KEYKING_OPENCODE_API_KEY%
@@ -766,8 +791,12 @@ set ANTHROPIC_BASE_URL=http://127.0.0.1:8787
 set OPENCODE_API_KEY=%KEYKING_OPENCODE_API_KEY%
 set OPENCODE_BASE_URL=%KEYKING_OPENCODE_BASE_URL%
 
-echo [KeyKing] Routing OpenCode through the local gateway...
-opencode %*
+echo [KeyKing] Routing OpenCode through KeyKing Gateway...
+if "%1"=="" (
+    opencode -m keyking/claude-3-7-sonnet
+) else (
+    opencode %*
+)
 set EXIT_CODE=%ERRORLEVEL%
 endlocal & exit /b %EXIT_CODE%
 EOF
@@ -783,6 +812,10 @@ if (-not (Get-Command opencode -ErrorAction SilentlyContinue)) {
     exit 1
 }
 
+if (Get-Command keyking -ErrorAction SilentlyContinue) {
+    keyking setup-opencode | Out-Null
+}
+
 if (-not $env:KEYKING_OPENCODE_API_KEY) { $env:KEYKING_OPENCODE_API_KEY = "kk-zero-config" }
 if (-not $env:KEYKING_OPENCODE_BASE_URL) { $env:KEYKING_OPENCODE_BASE_URL = "http://127.0.0.1:8787/v1" }
 $env:OPENAI_API_KEY = $env:KEYKING_OPENCODE_API_KEY
@@ -792,8 +825,13 @@ $env:ANTHROPIC_BASE_URL = "http://127.0.0.1:8787"
 $env:OPENCODE_API_KEY = $env:KEYKING_OPENCODE_API_KEY
 $env:OPENCODE_BASE_URL = $env:KEYKING_OPENCODE_BASE_URL
 
-Write-Host "👑 Routing OpenCode through KeyKing..."
-& opencode @args
+$hasModel = $args -contains "-m" -or $args -contains "--model"
+Write-Host "👑 Routing OpenCode through KeyKing Gateway (http://127.0.0.1:8787/v1)..."
+if (-not $hasModel) {
+    & opencode -m "keyking/claude-3-7-sonnet" @args
+} else {
+    & opencode @args
+}
 exit $LASTEXITCODE
 EOF
     cp "$TMP_DIR/keyking-opencode.ps1" "$OPENCODE_WRAPPER_PS1"
@@ -972,6 +1010,14 @@ if ! command -v opencode >/dev/null 2>&1; then
     exit 1
 fi
 
+if [ "$#" -gt 0 ] && { [ "$1" = "--version" ] || [ "$1" = "-v" ] || [ "$1" = "--help" ] || [ "$1" = "-h" ]; }; then
+    exec opencode "$@"
+fi
+
+if command -v keyking >/dev/null 2>&1; then
+    keyking setup-opencode >/dev/null 2>&1 || true
+fi
+
 export KEYKING_OPENCODE_API_KEY="${KEYKING_OPENCODE_API_KEY:-kk-zero-config}"
 export KEYKING_OPENCODE_BASE_URL="${KEYKING_OPENCODE_BASE_URL:-http://127.0.0.1:8787/v1}"
 export OPENAI_API_KEY="${OPENAI_API_KEY:-$KEYKING_OPENCODE_API_KEY}"
@@ -981,8 +1027,20 @@ export ANTHROPIC_BASE_URL="${ANTHROPIC_BASE_URL:-http://127.0.0.1:8787}"
 export OPENCODE_API_KEY="${OPENCODE_API_KEY:-$KEYKING_OPENCODE_API_KEY}"
 export OPENCODE_BASE_URL="${OPENCODE_BASE_URL:-$KEYKING_OPENCODE_BASE_URL}"
 
-echo "👑 Routing OpenCode through KeyKing..."
-exec opencode "$@"
+has_model=0
+for arg in "$@"; do
+    if [ "$arg" = "-m" ] || [ "$arg" = "--model" ]; then
+        has_model=1
+        break
+    fi
+done
+
+echo "👑 Routing OpenCode through KeyKing Gateway (http://127.0.0.1:8787/v1)..."
+if [ "$has_model" -eq 0 ]; then
+    exec opencode -m "keyking/claude-3-7-sonnet" "$@"
+else
+    exec opencode "$@"
+fi
 EOF
     if [ -w "$TARGET_BIN_DIR" ]; then
         mv "$TMP_DIR/keyking-opencode" "$OPENCODE_WRAPPER"

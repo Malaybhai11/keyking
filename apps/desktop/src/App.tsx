@@ -13,6 +13,7 @@ import RoutingRulesPage from './pages/RoutingRulesPage'
 import ContextManagerPage from './pages/ContextManagerPage'
 import ContextSidebar from './components/ContextSidebar'
 import { WorkspaceProvider } from './contexts/WorkspaceContext'
+import { ToastProvider } from './contexts/ToastContext'
 import { usePostHog } from 'posthog-js/react'
 import { TourProvider } from './contexts/TourContext'
 import TourOverlay from './components/TourOverlay'
@@ -386,58 +387,59 @@ function App() {
 
   return (
     <WorkspaceProvider>
-      <DirtyProvider>
-        <EventProvider>
-          <TourProvider>
-            <div className="flex h-screen bg-neo-bg text-neo-dark font-body selection:bg-neo-yellow selection:text-neo-dark overflow-hidden">
-              {appMode === 'proxy' ? <Sidebar /> : <ContextSidebar />}
+      <ToastProvider>
+        <DirtyProvider>
+          <EventProvider>
+            <TourProvider>
+              <div className="flex h-screen bg-neo-bg text-neo-dark font-body selection:bg-neo-yellow selection:text-neo-dark overflow-hidden">
+                {appMode === 'proxy' ? <Sidebar /> : <ContextSidebar />}
 
-              <main className="flex-1 p-8 overflow-auto relative">
-                <div className="max-w-6xl mx-auto space-y-8 animate-fade-in pb-12">
-                  {/* Subtle Centered Mode Toggle Button (Only above Dashboard / Context Hub) */}
-                  {isDashboardOrContext && (
-                    <div className="flex justify-center">
-                      <div className="inline-flex items-center bg-white border-3 border-neo-dark p-1 shadow-neo-sm">
-                        <button
-                          onClick={() => setAppMode('proxy')}
-                          className={`flex items-center gap-1.5 px-4 py-1.5 font-display font-black uppercase text-xs transition-all cursor-pointer ${
-                            appMode === 'proxy'
-                              ? 'bg-neo-yellow border-2 border-neo-dark shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] text-neo-dark -translate-y-0.5'
-                              : 'border-2 border-transparent text-neo-dark/60 hover:text-neo-dark'
-                          }`}
-                        >
-                          <LayoutDashboard className="w-4 h-4" /> Proxy Gateway
-                        </button>
-                        <button
-                          onClick={() => setAppMode('context')}
-                          className={`flex items-center gap-1.5 px-4 py-1.5 font-display font-black uppercase text-xs transition-all cursor-pointer ${
-                            appMode === 'context'
-                              ? 'bg-neo-green border-2 border-neo-dark shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] text-neo-dark -translate-y-0.5'
-                              : 'border-2 border-transparent text-neo-dark/60 hover:text-neo-dark'
-                          }`}
-                        >
-                          <FolderGit2 className="w-4 h-4" /> Context Manager
-                          <span className="bg-neo-pink text-white text-[9px] font-black font-display uppercase px-1.5 py-0.5 border border-neo-dark shadow-[1px_1px_0px_0px_rgba(0,0,0,1)] ml-0.5">
-                            BETA
-                          </span>
-                        </button>
+                <main className="flex-1 p-8 overflow-auto relative">
+                  <div className="max-w-6xl mx-auto space-y-8 animate-fade-in pb-12">
+                    {/* Subtle Centered Mode Toggle Button (Only above Dashboard / Context Hub) */}
+                    {isDashboardOrContext && (
+                      <div className="flex justify-center">
+                        <div className="inline-flex items-center bg-white border-3 border-neo-dark p-1 shadow-neo-sm">
+                          <button
+                            onClick={() => setAppMode('proxy')}
+                            className={`flex items-center gap-1.5 px-4 py-1.5 font-display font-black uppercase text-xs transition-all cursor-pointer ${
+                              appMode === 'proxy'
+                                ? 'bg-neo-yellow border-2 border-neo-dark shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] text-neo-dark -translate-y-0.5'
+                                : 'border-2 border-transparent text-neo-dark/60 hover:text-neo-dark'
+                            }`}
+                          >
+                            <LayoutDashboard className="w-4 h-4" /> Proxy Gateway
+                          </button>
+                          <button
+                            onClick={() => setAppMode('context')}
+                            className={`flex items-center gap-1.5 px-4 py-1.5 font-display font-black uppercase text-xs transition-all cursor-pointer ${
+                              appMode === 'context'
+                                ? 'bg-neo-green border-2 border-neo-dark shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] text-neo-dark -translate-y-0.5'
+                                : 'border-2 border-transparent text-neo-dark/60 hover:text-neo-dark'
+                            }`}
+                          >
+                            <FolderGit2 className="w-4 h-4" /> Context Manager
+                            <span className="bg-neo-pink text-white text-[9px] font-black font-display uppercase px-1.5 py-0.5 border border-neo-dark shadow-[1px_1px_0px_0px_rgba(0,0,0,1)] ml-0.5">
+                              BETA
+                            </span>
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  )}
+                    )}
 
-                  {appMode === 'proxy' ? (
-                    <Routes>
-                      <Route path="/" element={<DashboardPage />} />
-                      <Route path="/keys" element={<KeysPage />} />
-                      <Route path="/logs" element={<RoutingLogPage />} />
-                      <Route path="/priority" element={<RoutingRulesPage />} />
-                      <Route path="/anomalies" element={<AnomaliesPage />} />
-                      <Route path="/settings" element={<SettingsPage />} />
-                    </Routes>
-                  ) : (
-                    <ContextManagerPage />
-                  )}
-                </div>
+                    {appMode === 'proxy' ? (
+                      <Routes>
+                        <Route path="/" element={<DashboardPage />} />
+                        <Route path="/keys" element={<KeysPage />} />
+                        <Route path="/logs" element={<RoutingLogPage />} />
+                        <Route path="/priority" element={<RoutingRulesPage />} />
+                        <Route path="/anomalies" element={<AnomaliesPage />} />
+                        <Route path="/settings" element={<SettingsPage />} />
+                      </Routes>
+                    ) : (
+                      <ContextManagerPage />
+                    )}
+                  </div>
 
                   {/* Update Toast */}
                   {showToast && (
@@ -469,10 +471,11 @@ function App() {
                   )}
                 </main>
                 <TourOverlay />
-            </div>
-          </TourProvider>
-        </EventProvider>
-      </DirtyProvider>
+              </div>
+            </TourProvider>
+          </EventProvider>
+        </DirtyProvider>
+      </ToastProvider>
     </WorkspaceProvider>
   )
 }

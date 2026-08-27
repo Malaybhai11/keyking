@@ -6,14 +6,35 @@ if ! command -v opencode >/dev/null 2>&1; then
     exit 1
 fi
 
+# Quick flags bypass
+if [ "$#" -gt 0 ] && { [ "$1" = "--version" ] || [ "$1" = "-v" ] || [ "$1" = "--help" ] || [ "$1" = "-h" ]; }; then
+    exec opencode "$@"
+fi
+
+# Auto-sync KeyKing provider into ~/.config/opencode/opencode.json if keyking is available
+if command -v keyking >/dev/null 2>&1; then
+    keyking setup-opencode >/dev/null 2>&1 || true
+fi
+
 export KEYKING_OPENCODE_API_KEY="${KEYKING_OPENCODE_API_KEY:-kk-zero-config}"
 export KEYKING_OPENCODE_BASE_URL="${KEYKING_OPENCODE_BASE_URL:-http://127.0.0.1:8787/v1}"
 export OPENAI_API_KEY="${OPENAI_API_KEY:-$KEYKING_OPENCODE_API_KEY}"
 export OPENAI_BASE_URL="${OPENAI_BASE_URL:-$KEYKING_OPENCODE_BASE_URL}"
 export ANTHROPIC_API_KEY="${ANTHROPIC_API_KEY:-$KEYKING_OPENCODE_API_KEY}"
 export ANTHROPIC_BASE_URL="${ANTHROPIC_BASE_URL:-http://127.0.0.1:8787}"
-export OPENCODE_API_KEY="${OPENCODE_API_KEY:-$KEYKING_OPENCODE_API_KEY}"
-export OPENCODE_BASE_URL="${OPENCODE_BASE_URL:-$KEYKING_OPENCODE_BASE_URL}"
 
-echo "👑 Routing OpenCode through KeyKing..."
-exec opencode "$@"
+has_model=0
+for arg in "$@"; do
+    if [ "$arg" = "-m" ] || [ "$arg" = "--model" ]; then
+        has_model=1
+        break
+    fi
+done
+
+echo "👑 Routing OpenCode through KeyKing Gateway (http://127.0.0.1:8787/v1)..."
+
+if [ "$has_model" -eq 0 ]; then
+    exec opencode -m "keyking/claude-3-7-sonnet" "$@"
+else
+    exec opencode "$@"
+fi

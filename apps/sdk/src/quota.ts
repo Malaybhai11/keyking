@@ -35,18 +35,30 @@ export class CircuitBreaker {
   }
 
   recordFailure(keyId: string, isUnauthorized: boolean) {
+    if (isUnauthorized) {
+      this.trip(keyId, 300_000); // 5 minutes quarantine for 401 Unauthorized
+      return;
+    }
+
     let state = this.states.get(keyId);
     if (!state || state.status === "Closed") {
-      state = { status: "Open", until: 0, failureDuration: 60000 };
-      this.states.set(keyId, state);
+      // First non-401 failure gets exactly 1 minute (60,000 ms) quarantine
+      this.states.set(keyId, {
+        status: "Open",
+        until: Date.now() + 60_000,
+        failureDuration: 60_000,
+      });
+      return;
     }
-    
-    if (isUnauthorized) {
-      this.trip(keyId, 300_000); // 5 minutes quarantine for 401
-    } else {
-      const newDuration = Math.min(state.failureDuration * 2, 300000);
-      this.states.set(keyId, { status: "Open", until: Date.now() + newDuration, failureDuration: newDuration });
-    }
+
+    // Subsequent failures double the previous quarantine duration up to 5 minutes
+    const prevDuration = state.failureDuration || 60_000;
+    const newDuration = Math.min(prevDuration * 2, 300_000);
+    this.states.set(keyId, {
+      status: "Open",
+      until: Date.now() + newDuration,
+      failureDuration: newDuration,
+    });
   }
 }
 
@@ -86,7 +98,12 @@ export class QuotaMap {
 export const globalCircuitBreaker = new CircuitBreaker();
 export const globalQuotaMap = new QuotaMap();
 
-export function extractQuotaHeaders(response: Response, provider: Provider, keyId: string) {
+export function extractQuotaHeaders(
+  response: Response,
+  provider: Provider,
+  keyId: string,
+  quotaMap: QuotaMap = globalQuotaMap
+) {
   let remainingRequests: number | undefined;
   let remainingTokens: number | undefined;
 
@@ -103,7 +120,7 @@ export function extractQuotaHeaders(response: Response, provider: Provider, keyI
   }
 
   if (remainingRequests !== undefined || remainingTokens !== undefined) {
-    globalQuotaMap.update(keyId, {
+    quotaMap.update(keyId, {
       provider,
       remaining_requests: Number.isNaN(remainingRequests) ? undefined : remainingRequests,
       remaining_tokens: Number.isNaN(remainingTokens) ? undefined : remainingTokens,

@@ -364,15 +364,101 @@ Local Gateway: http://127.0.0.1:8787 (255+ Providers Ready)${userTask}
 Ready to proceed.`;
 }
 
+const DEFAULT_KEYKING_MODELS = {
+  "claude-3-7-sonnet": { name: "Claude 3.7 Sonnet (via KeyKing)", limit: { context: 200000, output: 64000 } },
+  "claude-3-5-sonnet": { name: "Claude 3.5 Sonnet (via KeyKing)", limit: { context: 200000, output: 8192 } },
+  "gpt-4o": { name: "GPT-4o (via KeyKing)", limit: { context: 128000, output: 16384 } },
+  "gpt-4o-mini": { name: "GPT-4o Mini (via KeyKing)", limit: { context: 128000, output: 16384 } },
+  "deepseek-chat": { name: "DeepSeek Chat V3 (via KeyKing)", limit: { context: 64000, output: 8192 } },
+  "deepseek-reasoner": { name: "DeepSeek R1 Reasoner (via KeyKing)", limit: { context: 64000, output: 8192 } },
+  "llama-3.3-70b-versatile": { name: "Llama 3.3 70B (via KeyKing)", limit: { context: 128000, output: 8192 } },
+  "gemini-2.5-pro": { name: "Gemini 2.5 Pro (via KeyKing)", limit: { context: 1000000, output: 8192 } },
+  "gemini-2.5-flash": { name: "Gemini 2.5 Flash (via KeyKing)", limit: { context: 1000000, output: 8192 } },
+  "qwen-2.5-coder-32b": { name: "Qwen 2.5 Coder 32B (via KeyKing)", limit: { context: 32000, output: 8192 } }
+};
+
+function resolveOpencodeConfigPath() {
+  const xdg = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config");
+  const dir = path.join(xdg, "opencode");
+  const jsonc = path.join(dir, "opencode.jsonc");
+  if (fs.existsSync(jsonc)) return jsonc;
+  return path.join(dir, "opencode.json");
+}
+
+async function syncOpencodeConfig({
+  baseUrl = "http://127.0.0.1:8787/v1",
+  apiKey = "kk-zero-config",
+  defaultModel = "keyking/claude-3-7-sonnet"
+} = {}) {
+  const configPath = resolveOpencodeConfigPath();
+  const configDir = path.dirname(configPath);
+  if (!fs.existsSync(configDir)) fs.mkdirSync(configDir, { recursive: true });
+
+  let config = { $schema: "https://opencode.ai/config.json", provider: {} };
+  if (fs.existsSync(configPath)) {
+    try { config = JSON.parse(fs.readFileSync(configPath, "utf8")); } catch {}
+  }
+  if (!config.provider || typeof config.provider !== "object") config.provider = {};
+
+  const health = await checkProxyHealth();
+  const models = { ...DEFAULT_KEYKING_MODELS };
+  if (health.online && Array.isArray(health.models) && health.models.length > 0) {
+    for (const m of health.models) {
+      if (!models[m]) models[m] = { name: `${m} (via KeyKing)`, limit: { context: 128000, output: 8192 } };
+    }
+  }
+
+  config.provider.keyking = {
+    npm: "@ai-sdk/openai-compatible",
+    name: "KeyKing Gateway",
+    options: { baseURL: baseUrl, apiKey: apiKey },
+    models: models
+  };
+
+  if (!config.model || config.model.includes("tokenrouter") || config.model.includes("opencode/")) {
+    config.model = defaultModel;
+  }
+
+  fs.writeFileSync(configPath, JSON.stringify(config, null, 2), "utf8");
+  return { configPath, modelCount: Object.keys(models).length, defaultModel: config.model };
+}
+
+function prepareOpencodeArgs(extraArgs = [], projectConfig = {}) {
+  const args = [...extraArgs];
+  const hasModelFlag = args.includes("-m") || args.includes("--model");
+  if (!hasModelFlag) {
+    const targetModel = projectConfig?.default_model || "keyking/claude-3-7-sonnet";
+    const fullModel = targetModel.includes("/") ? targetModel : `keyking/${targetModel}`;
+    args.unshift("-m", fullModel);
+  } else {
+    const mIdx = args.indexOf("-m");
+    const modelIdx = args.indexOf("--model");
+    const idx = mIdx !== -1 ? mIdx + 1 : modelIdx + 1;
+    if (idx < args.length && !args[idx].includes("/")) {
+      args[idx] = `keyking/${args[idx]}`;
+    }
+  }
+  return args;
+}
+
+function generateSessionKey(projectId) {
+  if (!projectId) return "kk-zero-config";
+  const nonce = Math.random().toString(36).substring(2, 10);
+  return `kk-proj-${projectId}-${nonce}`;
+}
+
 // ── Harness Launcher ──
-function launchHarness(harnessName, projectDir, projectConfig, task = "", extraArgs = []) {
+async function launchHarness(harnessName, projectDir, projectConfig, task = "", extraArgs = []) {
+  const sessionKey = generateSessionKey(projectConfig?.id);
+
   const env = {
     ...process.env,
     ANTHROPIC_BASE_URL: "http://127.0.0.1:8787",
-    ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY || "kk-zero-config",
+    ANTHROPIC_API_KEY: sessionKey,
     OPENAI_BASE_URL: "http://127.0.0.1:8787/v1",
-    OPENAI_API_KEY: process.env.OPENAI_API_KEY || "kk-zero-config",
+    OPENAI_API_KEY: sessionKey,
     KEYKING_PROXY_URL: "http://127.0.0.1:8787",
+    KEYKING_SESSION_KEY: sessionKey,
   };
 
   delete env.AWS_PROFILE;
@@ -386,27 +472,43 @@ function launchHarness(harnessName, projectDir, projectConfig, task = "", extraA
     case "claude":
     case "claude-code": {
       logInfo(`👑 Routing ${C.bold}Claude Code${C.reset} through KeyKing Gateway (http://127.0.0.1:8787)...`);
+      if (projectConfig?.name) {
+        logInfo(`⚡ Automatic context injection enabled for workspace '${C.brightYellow}${projectConfig.name}${C.reset}'`);
+      }
       const args = [
         "--settings",
         JSON.stringify({ env: { CLAUDE_CODE_USE_BEDROCK: "0", CLAUDE_CODE_USE_VERTEX: "0" } }),
         ...extraArgs
       ];
-      if (task && task.trim()) {
-        args.push("-p", buildKickoffPrompt(projectDir, projectConfig, task));
-      }
       return spawnHarness("claude", args, { cwd: projectDir, env });
     }
 
     case "aider": {
       logInfo(`👑 Routing ${C.bold}Aider${C.reset} through KeyKing Gateway (http://127.0.0.1:8787/v1)...`);
-      const args = ["--openai-api-base", "http://127.0.0.1:8787/v1", "--openai-api-key", "kk-zero-config", ...extraArgs];
+      if (projectConfig?.name) {
+        logInfo(`⚡ Automatic context injection enabled for workspace '${C.brightYellow}${projectConfig.name}${C.reset}'`);
+      }
+      const args = ["--openai-api-base", "http://127.0.0.1:8787/v1", "--openai-api-key", sessionKey, ...extraArgs];
       if (task && task.trim()) args.push("--message", task.trim());
       return spawnHarness("aider", args, { cwd: projectDir, env });
     }
 
     case "opencode": {
-      logInfo(`👑 Routing ${C.bold}OpenCode${C.reset} through KeyKing Gateway...`);
-      return spawnHarness("opencode", extraArgs, { cwd: projectDir, env });
+      logInfo(`👑 Routing ${C.bold}OpenCode${C.reset} through KeyKing Gateway (http://127.0.0.1:8787/v1)...`);
+      try {
+        const syncResult = await syncOpencodeConfig({
+          baseUrl: "http://127.0.0.1:8787/v1",
+          apiKey: sessionKey,
+          defaultModel: "keyking/claude-3-7-sonnet"
+        });
+        logSuccess(`Registered 'keyking' provider in OpenCode (${syncResult.modelCount} models ready)`);
+      } catch (err) {
+        logWarn(`Could not auto-update OpenCode config: ${err.message}`);
+      }
+      const args = prepareOpencodeArgs(extraArgs, projectConfig);
+      if (task && task.trim()) args.push(task.trim());
+      logInfo(`Executing: ${C.dim}opencode ${args.join(" ")}${C.reset}`);
+      return spawnHarness("opencode", args, { cwd: projectDir, env });
     }
 
     case "codex": {
@@ -414,16 +516,20 @@ function launchHarness(harnessName, projectDir, projectConfig, task = "", extraA
       const args = [
         "-c", "model=\"gpt-4o\"",
         "-c", "model_provider=\"keyking\"",
-        "-c", "model_providers.keyking={name=\"KeyKing\",base_url=\"http://127.0.0.1:8787/v1\",env_key=\"KEYKING_CODEX_API_KEY\",wire_api=\"responses\",requires_openai_auth=false,supports_websockets=false}",
+        "-c", `model_providers.keyking={name=\"KeyKing\",base_url=\"http://127.0.0.1:8787/v1\",env_key=\"KEYKING_CODEX_API_KEY\",wire_api=\"responses\",requires_openai_auth=false,supports_websockets=false}`,
         ...extraArgs
       ];
-      env.KEYKING_CODEX_API_KEY = "kk-zero-config";
+      env.KEYKING_CODEX_API_KEY = sessionKey;
       env.KEYKING_CODEX_BASE_URL = "http://127.0.0.1:8787/v1";
       return spawnHarness("codex", args, { cwd: projectDir, env });
     }
 
     case "cursor": {
       logInfo(`👑 Opening ${C.bold}Cursor${C.reset} in workspace with KeyKing proxy...`);
+      console.log(`\n  ${C.bold}Cursor AI Proxy Configuration:${C.reset}`);
+      console.log(`  • ${C.brightYellow}Override OpenAI Base URL:${C.reset} http://127.0.0.1:8787/v1`);
+      console.log(`  • ${C.brightYellow}OpenAI API Key:${C.reset} ${sessionKey}`);
+      console.log(`  • ${C.brightYellow}AI Chat Shortcut:${C.reset} Cmd/Ctrl + L (auto-injects context on turn 1)\n`);
       return spawnHarness("cursor", [projectDir, ...extraArgs], { cwd: projectDir, env });
     }
 

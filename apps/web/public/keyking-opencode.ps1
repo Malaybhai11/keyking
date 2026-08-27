@@ -5,6 +5,10 @@ if (-not (Get-Command opencode -ErrorAction SilentlyContinue)) {
     exit 1
 }
 
+if (Get-Command keyking -ErrorAction SilentlyContinue) {
+    keyking setup-opencode | Out-Null
+}
+
 if (-not $env:KEYKING_OPENCODE_API_KEY) {
     $env:KEYKING_OPENCODE_API_KEY = "kk-zero-config"
 }
@@ -30,6 +34,11 @@ if (-not $env:OPENCODE_BASE_URL) {
     $env:OPENCODE_BASE_URL = $env:KEYKING_OPENCODE_BASE_URL
 }
 
-Write-Host "👑 Routing OpenCode through KeyKing..."
-& opencode @args
+$hasModel = $args -contains "-m" -or $args -contains "--model"
+Write-Host "👑 Routing OpenCode through KeyKing Gateway (http://127.0.0.1:8787/v1)..."
+if (-not $hasModel) {
+    & opencode -m "keyking/claude-3-7-sonnet" @args
+} else {
+    & opencode @args
+}
 exit $LASTEXITCODE

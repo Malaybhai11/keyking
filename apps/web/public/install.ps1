@@ -456,6 +456,10 @@ if %ERRORLEVEL% neq 0 (
     echo Install it with: npm install -g opencode-ai
     exit /b 1
 )
+where keyking >nul 2>nul
+if %ERRORLEVEL% equ 0 (
+    keyking setup-opencode >nul 2>nul
+)
 if "%KEYKING_OPENCODE_API_KEY%"=="" set KEYKING_OPENCODE_API_KEY=kk-zero-config
 if "%KEYKING_OPENCODE_BASE_URL%"=="" set KEYKING_OPENCODE_BASE_URL=http://127.0.0.1:8787/v1
 set OPENAI_API_KEY=%KEYKING_OPENCODE_API_KEY%
@@ -464,8 +468,12 @@ set ANTHROPIC_API_KEY=%KEYKING_OPENCODE_API_KEY%
 set ANTHROPIC_BASE_URL=http://127.0.0.1:8787
 set OPENCODE_API_KEY=%KEYKING_OPENCODE_API_KEY%
 set OPENCODE_BASE_URL=%KEYKING_OPENCODE_BASE_URL%
-echo [KeyKing] Routing OpenCode through the local gateway...
-opencode %*
+echo [KeyKing] Routing OpenCode through KeyKing Gateway (http://127.0.0.1:8787/v1)...
+if "%1"=="" (
+    opencode -m keyking/claude-3-7-sonnet
+) else (
+    opencode %*
+)
 set EXIT_CODE=%ERRORLEVEL%
 endlocal & exit /b %EXIT_CODE%
 '@ | Set-Content -Path $opencodeCmd -Encoding ASCII
@@ -477,6 +485,9 @@ if (-not (Get-Command opencode -ErrorAction SilentlyContinue)) {
     Write-Error "OpenCode CLI not found. Install it first: npm install -g opencode-ai"
     exit 1
 }
+if (Get-Command keyking -ErrorAction SilentlyContinue) {
+    keyking setup-opencode | Out-Null
+}
 if (-not $env:KEYKING_OPENCODE_API_KEY) { $env:KEYKING_OPENCODE_API_KEY = "kk-zero-config" }
 if (-not $env:KEYKING_OPENCODE_BASE_URL) { $env:KEYKING_OPENCODE_BASE_URL = "http://127.0.0.1:8787/v1" }
 $env:OPENAI_API_KEY = $env:KEYKING_OPENCODE_API_KEY
@@ -485,8 +496,13 @@ $env:ANTHROPIC_API_KEY = $env:KEYKING_OPENCODE_API_KEY
 $env:ANTHROPIC_BASE_URL = "http://127.0.0.1:8787"
 $env:OPENCODE_API_KEY = $env:KEYKING_OPENCODE_API_KEY
 $env:OPENCODE_BASE_URL = $env:KEYKING_OPENCODE_BASE_URL
-Write-Host "👑 Routing OpenCode through KeyKing..."
-& opencode @args
+$hasModel = $args -contains "-m" -or $args -contains "--model"
+Write-Host "👑 Routing OpenCode through KeyKing Gateway (http://127.0.0.1:8787/v1)..."
+if (-not $hasModel) {
+    & opencode -m "keyking/claude-3-7-sonnet" @args
+} else {
+    & opencode @args
+}
 exit $LASTEXITCODE
 '@ | Set-Content -Path $opencodePs1 -Encoding ASCII
     Write-Status "ok" "Created keyking-opencode command"

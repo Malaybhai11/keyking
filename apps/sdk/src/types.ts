@@ -8,8 +8,8 @@ export interface VaultEntry {
 
 // ─── Provider Types ──────────────────────────────────────────────────────────
 
-/** Supported LLM provider identifiers. */
-export type Provider =
+/** Supported LLM provider identifiers (supports all 255+ KeyKing catalog providers). */
+export type KnownProvider =
   | "OpenAI"
   | "Groq"
   | "Anthropic"
@@ -32,13 +32,34 @@ export type Provider =
   | "SiliconFlow"
   | "Requesty"
   | "Chutes"
-  | "OllamaCloud";
+  | "OllamaCloud"
+  | "BazaarLink"
+  | "Together"
+  | "Fireworks"
+  | "Anyscale"
+  | "Perplexity"
+  | "Hyperbolic"
+  | "Novita"
+  | "DeepInfra"
+  | "InferenceNet"
+  | "Friendli"
+  | "Nebius"
+  | "VoyageAI"
+  | "Replicate";
+
+export type Provider = KnownProvider | (string & {});
 
 /** Provider endpoint configuration. */
 export interface ProviderConfig {
   baseUrl: string;
   /** Whether this provider uses the standard OpenAI-compatible format. */
   openaiCompatible: boolean;
+  /** Custom auth header name (default: "Authorization") */
+  authHeader?: string;
+  /** Custom auth prefix (default: "Bearer ") */
+  authPrefix?: string;
+  /** Additional required headers */
+  headers?: Record<string, string>;
 }
 
 // ─── Chat Completion Types (OpenAI-compatible) ───────────────────────────────
@@ -191,12 +212,18 @@ export interface KeyKingConfig {
   password?: string;
 
   /**
-   * Request timeout in milliseconds. Defaults to 60000 (60s).
+   * Request timeout per attempt in milliseconds. Defaults to 60000 (60s).
    */
   timeout?: number;
 
   /**
-   * Maximum number of fallback providers to try before giving up.
+   * Overall request-level deadline across all fallback providers in milliseconds.
+   * Prevents cascading retries from blocking indefinitely. Defaults to 120000 (2 minutes).
+   */
+  overallTimeout?: number;
+
+  /**
+   * Maximum number of fallback provider tiers to try before giving up.
    * Defaults to 3.
    */
   maxRetries?: number;

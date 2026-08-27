@@ -5,6 +5,13 @@
 @tailwind utilities;
 
 @layer base {
+  html, body, #root {
+    overflow-x: hidden !important;
+    overscroll-behavior-x: none !important;
+    overscroll-behavior-y: none;
+    max-width: 100vw;
+  }
+
   body {
     @apply bg-neo-bg text-neo-dark;
     -webkit-font-smoothing: antialiased;
@@ -12,6 +19,14 @@
   
   code, pre {
     font-family: 'JetBrains Mono', monospace;
+  }
+
+  /* Disable duplicate Windows WebView2 / Edge built-in password reveal eye */
+  input::-ms-reveal,
+  input::-ms-clear {
+    display: none !important;
+    width: 0 !important;
+    height: 0 !important;
   }
 
   /* Custom Scrollbar */
