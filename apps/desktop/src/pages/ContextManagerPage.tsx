@@ -22,10 +22,12 @@ import {
   Cpu,
   X,
   Columns,
-  Maximize2
+  Maximize2,
+  History
 } from 'lucide-react'
 import { useWorkspace } from '../contexts/WorkspaceContext'
 import { useToast } from '../contexts/ToastContext'
+import HandoffTimeline from '../components/HandoffTimeline'
 
 export interface ProjectArtifactRecord {
   id: string
@@ -102,7 +104,7 @@ export default function ContextManagerPage() {
   const [isAiReviewing, setIsAiReviewing] = useState(false)
   const [aiReviewStatus, setAiReviewStatus] = useState<string | null>(null)
   const [showRawMap, setShowRawMap] = useState<Record<string, boolean>>({})
-  const [viewMode, setViewMode] = useState<'split' | 'artifacts' | 'context'>('split')
+  const [viewMode, setViewMode] = useState<'split' | 'artifacts' | 'context' | 'handoffs'>('split')
 
   // Modals / forms
   const [newProjectName, setNewProjectName] = useState('')
@@ -605,6 +607,17 @@ export default function ContextManagerPage() {
               >
                 <Maximize2 className="w-3.5 h-3.5" /> Synthesized Context ({totalPromptTokens.toLocaleString()} tok)
               </button>
+              <button
+                onClick={() => setViewMode('handoffs')}
+                className={`flex items-center gap-1.5 px-3 py-1.5 font-display font-black uppercase text-xs transition-all cursor-pointer ${
+                  viewMode === 'handoffs'
+                    ? 'bg-neo-pink border-2 border-neo-dark shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] text-neo-dark -translate-y-0.5'
+                    : 'border-2 border-transparent text-neo-dark/60 hover:text-neo-dark'
+                }`}
+                title="What previous sessions did, and what the next one will be told"
+              >
+                <History className="w-3.5 h-3.5" /> Session Handoffs
+              </button>
             </div>
 
             <div className="flex items-center gap-2">
@@ -647,7 +660,12 @@ export default function ContextManagerPage() {
 
           {/* Main Content Grid / Panels */}
           <div className={`grid gap-6 ${viewMode === 'split' ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1'}`}>
-            
+
+            {/* Session Handoffs: the temporal half of the context story */}
+            {viewMode === 'handoffs' && (
+              <HandoffTimeline projectId={activeProject.id} />
+            )}
+
             {/* Left Column: Artifacts & Blueprint Records */}
             {(viewMode === 'split' || viewMode === 'artifacts') && (
               <div className="space-y-4 flex flex-col">

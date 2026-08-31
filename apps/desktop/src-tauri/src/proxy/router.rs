@@ -2318,4 +2318,105 @@ mod tests {
         assert!(router.live_session_list().await.is_empty());
     }
 
+
+    // The CLI wrapper (apps/cli/src/handoff.js) speaks to these handlers over
+    // HTTP. These tests pin the exact JSON field names both sides rely on — a
+    // silent rename here would break sealing with no other test noticing.
+
+    async fn body_of(resp: Response) -> serde_json::Value {
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    #[tokio::test]
+    async fn session_open_endpoint_matches_the_cli_payload_shape() {
+        let (_dir, _proj, router) = handoff_fixture();
+
+        // Exactly what handoff.js posts to /session/open.
+        let resp = ProxyRouter::handle_session_open(
+            State(router.clone()),
+            Json(json!({ "session_key": "kk-proj-prj_h1-httpopen", "harness": "claude" })),
+        )
+        .await;
+
+        assert_eq!(body_of(resp).await["opened"], json!(true));
+        let live = router.live_session_list().await;
+        assert_eq!(live[0].harness, "claude");
+    }
+
+    #[tokio::test]
+    async fn session_endpoints_reject_a_missing_session_key() {
+        let (_dir, _proj, router) = handoff_fixture();
+
+        let opened = ProxyRouter::handle_session_open(State(router.clone()), Json(json!({}))).await;
+        assert_eq!(opened.status(), StatusCode::BAD_REQUEST);
+
+        let sealed = ProxyRouter::handle_session_seal(State(router.clone()), Json(json!({}))).await;
+        assert_eq!(sealed.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn session_seal_endpoint_returns_the_record_the_cli_renders() {
+        let (_dir, project_dir, router) = handoff_fixture();
+        let key = "kk-proj-prj_h1-httpseal";
+
+        ProxyRouter::handle_session_open(
+            State(router.clone()),
+            Json(json!({ "session_key": key, "harness": "aider" })),
+        )
+        .await;
+
+        let mut req = req_with(vec![json!({"role": "user", "content": "do work"})]);
+        router.maybe_inject_context(key, &mut req).await;
+        std::fs::write(project_dir.join("http.rs"), "fn h() {}").unwrap();
+        for args in [vec!["add", "."], vec!["commit", "-q", "-m", "feat: http"]] {
+            std::process::Command::new("git").args(&args).current_dir(&project_dir).output().unwrap();
+        }
+
+        let resp = ProxyRouter::handle_session_seal(
+            State(router.clone()),
+            Json(json!({ "session_key": key, "reason": "wrapper_exit" })),
+        )
+        .await;
+
+        let body = body_of(resp).await;
+        assert_eq!(body["sealed"], json!(true));
+        // Fields handoff.js reads off the returned record.
+        assert!(body["handoff"]["commits"].as_array().unwrap().len() == 1);
+        assert!(body["handoff"]["files_touched"].is_array());
+        assert!(body["handoff"]["turn_count"].is_number());
+        assert!(body["handoff"]["uncommitted"].is_string());
+    }
+
+    #[tokio::test]
+    async fn sealing_a_session_with_nothing_to_say_reports_sealed_false() {
+        let (_dir, _proj, router) = handoff_fixture();
+
+        let resp = ProxyRouter::handle_session_seal(
+            State(router.clone()),
+            Json(json!({ "session_key": "kk-proj-prj_h1-nothinghere" })),
+        )
+        .await;
+
+        let body = body_of(resp).await;
+        assert_eq!(body["sealed"], json!(false), "CLI relies on this to stay quiet");
+    }
+
+    #[tokio::test]
+    async fn live_endpoint_exposes_the_fields_the_cli_lists() {
+        let (_dir, _proj, router) = handoff_fixture();
+        router.open_session("kk-proj-prj_h1-httplive", "opencode").await;
+
+        let resp = ProxyRouter::handle_session_live(State(router.clone())).await;
+        let body = body_of(resp).await;
+
+        let sessions = body["sessions"].as_array().unwrap();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0]["harness"], json!("opencode"));
+        assert_eq!(sessions[0]["project_id"], json!("prj_h1"));
+        assert!(sessions[0]["session_key"].is_string());
+        assert!(sessions[0]["started_at"].is_number());
+        assert!(sessions[0]["turn_count"].is_number());
+    }
+
 }
