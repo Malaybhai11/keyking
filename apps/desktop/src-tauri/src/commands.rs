@@ -897,12 +897,14 @@ pub async fn scan_project_context(state: tauri::State<'_, SharedVault>, project_
     let name = p_path.file_name().and_then(|n| n.to_str()).unwrap_or("project").to_string();
     let vault = state.vault.lock().await;
     let artifacts_path = vault.data_dir.join("artifacts.json");
+    let handoffs_path = vault.data_dir.join("handoffs.json");
 
     let assembled = crate::proxy::context::assemble_project_context(
         p_path,
         &name,
         Some(&project_id),
         Some(&artifacts_path),
+        Some(&handoffs_path),
     )?;
 
     // Update projects.json with detected tech stack so sidebar and header stay accurate
@@ -1468,4 +1470,115 @@ pub async fn derive_codebase_context(
         architecture_summary: arch_summary,
         detected_frameworks: frameworks,
     })
+}
+
+
+// ---------------------------------------------------------------------------
+// Session Handoff commands
+// ---------------------------------------------------------------------------
+
+use crate::proxy::handoff::{HandoffRecord, HandoffSettings};
+
+/// All sealed handoffs for a project, newest first (pinned float to the top).
+#[tauri::command]
+pub async fn list_handoffs(
+    state: tauri::State<'_, SharedVault>,
+    project_id: String,
+) -> Result<Vec<HandoffRecord>, String> {
+    let vault = state.vault.lock().await;
+    let path = vault.data_dir.join("handoffs.json");
+    let mut mine: Vec<HandoffRecord> = crate::proxy::handoff::load_handoffs(&path)
+        .into_iter()
+        .filter(|r| r.project_id == project_id)
+        .collect();
+    mine.sort_by(|a, b| b.pinned.cmp(&a.pinned).then(b.sealed_at.cmp(&a.sealed_at)));
+    Ok(mine)
+}
+
+#[tauri::command]
+pub async fn delete_handoff(
+    state: tauri::State<'_, SharedVault>,
+    handoff_id: String,
+) -> Result<(), String> {
+    let vault = state.vault.lock().await;
+    let path = vault.data_dir.join("handoffs.json");
+    let mut all = crate::proxy::handoff::load_handoffs(&path);
+    all.retain(|r| r.id != handoff_id);
+    crate::proxy::handoff::save_handoffs(&path, &all)
+}
+
+/// Pin a handoff so it is always replayed and never evicted by the retention cap.
+#[tauri::command]
+pub async fn set_handoff_pinned(
+    state: tauri::State<'_, SharedVault>,
+    handoff_id: String,
+    pinned: bool,
+) -> Result<HandoffRecord, String> {
+    let vault = state.vault.lock().await;
+    let path = vault.data_dir.join("handoffs.json");
+    let mut all = crate::proxy::handoff::load_handoffs(&path);
+    let record = all
+        .iter_mut()
+        .find(|r| r.id == handoff_id)
+        .ok_or_else(|| "Handoff not found".to_string())?;
+    record.pinned = pinned;
+    let updated = record.clone();
+    crate::proxy::handoff::save_handoffs(&path, &all)?;
+    Ok(updated)
+}
+
+/// Attach or clear a hand-written note on a sealed handoff. This is the escape
+/// hatch for context the machine cannot infer from git.
+#[tauri::command]
+pub async fn set_handoff_note(
+    state: tauri::State<'_, SharedVault>,
+    handoff_id: String,
+    note: Option<String>,
+) -> Result<HandoffRecord, String> {
+    let vault = state.vault.lock().await;
+    let path = vault.data_dir.join("handoffs.json");
+    let mut all = crate::proxy::handoff::load_handoffs(&path);
+    let record = all
+        .iter_mut()
+        .find(|r| r.id == handoff_id)
+        .ok_or_else(|| "Handoff not found".to_string())?;
+    record.user_note = note.filter(|n| !n.trim().is_empty());
+    let updated = record.clone();
+    crate::proxy::handoff::save_handoffs(&path, &all)?;
+    Ok(updated)
+}
+
+#[tauri::command]
+pub async fn get_handoff_settings(
+    state: tauri::State<'_, SharedVault>,
+) -> Result<HandoffSettings, String> {
+    let vault = state.vault.lock().await;
+    Ok(crate::proxy::handoff::load_settings(&vault.data_dir))
+}
+
+#[tauri::command]
+pub async fn save_handoff_settings(
+    state: tauri::State<'_, SharedVault>,
+    settings: HandoffSettings,
+) -> Result<HandoffSettings, String> {
+    let vault = state.vault.lock().await;
+    let clean = settings.sanitized();
+    crate::proxy::handoff::save_settings(&vault.data_dir, &clean)?;
+    Ok(clean)
+}
+
+/// Preview exactly what the next session will be told about previous ones.
+#[tauri::command]
+pub async fn preview_handoff_replay(
+    state: tauri::State<'_, SharedVault>,
+    project_id: String,
+) -> Result<String, String> {
+    let vault = state.vault.lock().await;
+    let path = vault.data_dir.join("handoffs.json");
+    let settings = crate::proxy::handoff::load_settings(&vault.data_dir);
+    let recent = crate::proxy::handoff::recent_handoffs(&path, &project_id, settings.replay_count);
+    Ok(crate::proxy::handoff::render_handoff_section(
+        &recent,
+        crate::proxy::handoff::MAX_HANDOFF_BODY_CHARS,
+    ))
 }

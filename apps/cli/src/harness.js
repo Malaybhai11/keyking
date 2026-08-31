@@ -2,6 +2,7 @@
 
 import { spawn } from "node:child_process";
 import { syncOpencodeConfig, prepareOpencodeArgs } from "./opencode.js";
+import { openSession, sealSession, listHandoffs, readHandoffSettings } from "./handoff.js";
 import { logInfo, logError, logWarn, logSuccess, C } from "./ui.js";
 
 function generateSessionKey(projectId) {
@@ -12,6 +13,8 @@ function generateSessionKey(projectId) {
 
 export async function launchHarness(harnessName, projectDir, projectConfig, task = "", extraArgs = []) {
   const sessionKey = generateSessionKey(projectConfig?.id);
+  const harnessLabel = (harnessName || "claude").toLowerCase();
+  const session = { sessionKey, harness: harnessLabel, projectConfig, sealOnExit: true };
 
   const env = {
     ...process.env,
@@ -43,7 +46,7 @@ export async function launchHarness(harnessName, projectDir, projectConfig, task
       
       const args = [...extraArgs];
 
-      return spawnHarness("claude", args, { cwd: projectDir, env });
+      return spawnHarness("claude", args, { cwd: projectDir, env }, session);
     }
 
     case "aider": {
@@ -59,7 +62,7 @@ export async function launchHarness(harnessName, projectDir, projectConfig, task
       if (task && task.trim()) {
         args.push("--message", task.trim());
       }
-      return spawnHarness("aider", args, { cwd: projectDir, env });
+      return spawnHarness("aider", args, { cwd: projectDir, env }, session);
     }
 
     case "opencode": {
@@ -83,7 +86,7 @@ export async function launchHarness(harnessName, projectDir, projectConfig, task
       }
 
       logInfo(`Executing: ${C.dim}opencode ${args.join(" ")}${C.reset}`);
-      return spawnHarness("opencode", args, { cwd: projectDir, env });
+      return spawnHarness("opencode", args, { cwd: projectDir, env }, session);
     }
 
     case "codex": {
@@ -96,7 +99,7 @@ export async function launchHarness(harnessName, projectDir, projectConfig, task
       ];
       env.KEYKING_CODEX_API_KEY = sessionKey;
       env.KEYKING_CODEX_BASE_URL = "http://127.0.0.1:8787/v1";
-      return spawnHarness("codex", args, { cwd: projectDir, env });
+      return spawnHarness("codex", args, { cwd: projectDir, env }, session);
     }
 
     case "cursor": {
@@ -106,7 +109,7 @@ export async function launchHarness(harnessName, projectDir, projectConfig, task
       console.log(`  • ${C.brightYellow}OpenAI API Key:${C.reset} ${sessionKey}`);
       console.log(`  • ${C.brightYellow}AI Chat Shortcut:${C.reset} Cmd/Ctrl + L (auto-routes through 255+ KeyKing providers)\n`);
 
-      return spawnHarness("cursor", [projectDir, ...extraArgs], { cwd: projectDir, env });
+      return spawnHarness("cursor", [projectDir, ...extraArgs], { cwd: projectDir, env }, { ...session, sealOnExit: false });
     }
 
     default: {
@@ -116,12 +119,55 @@ export async function launchHarness(harnessName, projectDir, projectConfig, task
   }
 }
 
-function spawnHarness(bin, args, options) {
+function spawnHarness(bin, args, options, session = {}) {
+  const { sessionKey, harness, projectConfig, sealOnExit = true } = session;
+
+  // Announce the launch before the agent's first request so the handoff's git
+  // delta is anchored at launch, not at whenever the model happens to reply.
+  if (sessionKey && harness) {
+    openSession(sessionKey, harness).then((opened) => {
+      if (!opened) return;
+      const settings = readHandoffSettings();
+      const prior = projectConfig?.id ? listHandoffs(projectConfig.id) : [];
+      if (settings.enabled && prior.length) {
+        const replayed = Math.min(settings.replay_count, prior.length);
+        logInfo(`🔄 Replaying ${replayed} previous session handoff${replayed === 1 ? "" : "s"} into this session.`);
+      }
+    });
+  }
+
   const child = spawn(bin, args, {
     ...options,
     stdio: "inherit",
     shell: true
   });
+
+  // Seal on exit. This is the precise boundary — the proxy's idle sweeper only
+  // has to cover crashes and clients launched outside a KeyKing wrapper.
+  if (sessionKey && harness && sealOnExit) {
+    let sealed = false;
+    const seal = async (reason) => {
+      if (sealed) return;
+      sealed = true;
+      const record = await sealSession(sessionKey, reason);
+      if (record) {
+        const commits = record.commits?.length || 0;
+        const files = record.files_touched?.length || 0;
+        logSuccess(
+          `Session handoff sealed — ${commits} commit${commits === 1 ? "" : "s"}, ` +
+          `${files} file${files === 1 ? "" : "s"} touched. The next session will resume from here.`
+        );
+        if (record.uncommitted) {
+          logWarn("You left uncommitted work in the tree — it is recorded in the handoff.");
+        }
+      }
+    };
+
+    child.on("close", () => { seal("wrapper_exit"); });
+    // A Ctrl-C reaches the child directly; this covers the parent being asked to stop.
+    process.once("SIGINT", () => { seal("wrapper_exit"); });
+    process.once("SIGTERM", () => { seal("wrapper_exit"); });
+  }
 
   child.on("error", (err) => {
     if (err.code === "ENOENT") {

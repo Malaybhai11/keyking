@@ -453,6 +453,11 @@ pub struct ProxyRouter {
     quota_map: QuotaMap,
     pub app_handle: Option<tauri::AppHandle>,
     pub injected_sessions: Arc<tokio::sync::RwLock<std::collections::HashSet<String>>>,
+    /// Sessions currently in flight, keyed by their full `kk-proj-*` session key.
+    pub live_sessions: Arc<tokio::sync::RwLock<std::collections::HashMap<String, crate::proxy::handoff::LiveSession>>>,
+    /// Port the gateway actually bound to, so self-directed calls survive the
+    /// 8787 -> 8788 fallback.
+    pub bound_port: Arc<std::sync::atomic::AtomicU16>,
 }
 
 impl ProxyRouter {
@@ -474,6 +479,8 @@ impl ProxyRouter {
             quota_map: QuotaMap::new(),
             app_handle,
             injected_sessions: Arc::new(tokio::sync::RwLock::new(std::collections::HashSet::new())),
+            live_sessions: Arc::new(tokio::sync::RwLock::new(std::collections::HashMap::new())),
+            bound_port: Arc::new(std::sync::atomic::AtomicU16::new(8787)),
         }
     }
 
@@ -486,73 +493,277 @@ impl ProxyRouter {
             || clean.starts_with("kk-")
     }
 
-    /// Automatically injects project context once per session (§3 of design spec)
-    pub async fn maybe_inject_context(&self, client_key: &str, normalized: &mut NormalizedRequest) {
-        let clean_key = client_key.trim();
-        if let Some((project_id, _nonce)) = crate::proxy::context::parse_project_session_key(clean_key) {
-            // Check if this key was already injected in this process lifetime
-            {
-                let injected = self.injected_sessions.read().await;
-                if injected.contains(clean_key) {
-                    return;
+    /// Resolve the vault data directory without holding the vault lock.
+    pub async fn data_dir(&self) -> std::path::PathBuf {
+        self.vault.vault.lock().await.data_dir.clone()
+    }
+
+    fn lookup_project(data_dir: &std::path::Path, project_id: &str) -> Option<crate::commands::ProjectRecord> {
+        let file = data_dir.join("projects.json");
+        let content = std::fs::read_to_string(file).ok()?;
+        let projects: Vec<crate::commands::ProjectRecord> = serde_json::from_str(&content).ok()?;
+        projects.into_iter().find(|p| p.id == project_id)
+    }
+
+    /// Pull the user-authored text out of the last user message. Handles both the
+    /// plain-string form and the Anthropic-style content block array.
+    fn last_user_text(normalized: &NormalizedRequest) -> Option<String> {
+        for msg in normalized.messages.iter().rev() {
+            if msg.get("role").and_then(|r| r.as_str()) != Some("user") {
+                continue;
+            }
+            let content = msg.get("content")?;
+            if let Some(text) = content.as_str() {
+                return Some(text.to_string());
+            }
+            if let Some(blocks) = content.as_array() {
+                let joined: Vec<String> = blocks
+                    .iter()
+                    .filter(|b| b.get("type").and_then(|t| t.as_str()) == Some("text"))
+                    .filter_map(|b| b.get("text").and_then(|t| t.as_str()))
+                    .map(|t| t.to_string())
+                    .collect();
+                if !joined.is_empty() {
+                    return Some(joined.join("\n"));
                 }
             }
+            return None;
+        }
+        None
+    }
 
-            // Mark session key as injected immediately
-            {
-                let mut injected = self.injected_sessions.write().await;
-                injected.insert(clean_key.to_string());
+    /// Register a session up front, from the CLI wrapper, before the agent's first
+    /// request. This anchors the git delta at launch time and records which harness
+    /// is running — neither of which is knowable from the API key alone.
+    pub async fn open_session(&self, session_key: &str, harness: &str) -> bool {
+        let clean = session_key.trim();
+        let Some((project_id, _)) = crate::proxy::handoff::parse_project_session_key_owned(clean) else {
+            return false;
+        };
+
+        let data_dir = self.data_dir().await;
+        if !crate::proxy::handoff::load_settings(&data_dir).enabled {
+            return false;
+        }
+        let Some(project) = Self::lookup_project(&data_dir, &project_id) else {
+            return false;
+        };
+
+        let mut sessions = self.live_sessions.write().await;
+        if sessions.contains_key(clean) {
+            return true;
+        }
+        sessions.insert(
+            clean.to_string(),
+            crate::proxy::handoff::LiveSession::open(
+                clean,
+                &project.id,
+                &project.name,
+                std::path::Path::new(&project.path),
+                harness,
+            ),
+        );
+        eprintln!("[KeyKing:Handoff] Session opened for '{}' via {}", project.name, harness);
+        true
+    }
+
+    /// Record one turn against the live session, opening it lazily for clients that
+    /// reach the proxy without going through a KeyKing wrapper.
+    async fn track_turn(&self, session_key: &str, project_id: &str, normalized: &NormalizedRequest) {
+        let data_dir = self.data_dir().await;
+        let settings = crate::proxy::handoff::load_settings(&data_dir);
+        if !settings.enabled {
+            return;
+        }
+
+        let user_text = Self::last_user_text(normalized);
+        let model = normalized.model.clone();
+
+        {
+            let mut sessions = self.live_sessions.write().await;
+            if let Some(live) = sessions.get_mut(session_key) {
+                live.touch(Some(&model));
+                if let Some(text) = user_text.as_deref() {
+                    live.observe_user_text(text, settings.capture_objective);
+                }
+                return;
             }
+        }
 
-            let vault = self.vault.vault.lock().await;
-            let projects_file = vault.data_dir.join("projects.json");
-            let artifacts_file = vault.data_dir.join("artifacts.json");
+        // No wrapper announced this session — open it now from the project record.
+        let Some(project) = Self::lookup_project(&data_dir, project_id) else {
+            return;
+        };
+        let mut live = crate::proxy::handoff::LiveSession::open(
+            session_key,
+            &project.id,
+            &project.name,
+            std::path::Path::new(&project.path),
+            "unknown",
+        );
+        live.touch(Some(&model));
+        if let Some(text) = user_text.as_deref() {
+            live.observe_user_text(text, settings.capture_objective);
+        }
+        self.live_sessions.write().await.insert(session_key.to_string(), live);
+    }
 
-            if projects_file.exists() {
-                if let Ok(content) = std::fs::read_to_string(&projects_file) {
-                    if let Ok(projects) = serde_json::from_str::<Vec<crate::commands::ProjectRecord>>(&content) {
-                        if let Some(project) = projects.into_iter().find(|p| p.id == project_id) {
-                            let p_path = std::path::PathBuf::from(&project.path);
-                            if let Ok(assembled) = crate::proxy::context::assemble_project_context(
-                                &p_path,
-                                &project.name,
-                                Some(&project.id),
-                                Some(&artifacts_file),
-                            ) {
-                                let context_block = assembled.wrapped_context;
-                                let mut injected_into_system = false;
+    /// Seal a live session into a durable handoff record. Returns None when the key
+    /// is unknown or the session did nothing worth remembering.
+    pub async fn seal_session(&self, session_key: &str, reason: &str) -> Option<crate::proxy::handoff::HandoffRecord> {
+        let clean = session_key.trim();
+        let live = self.live_sessions.write().await.remove(clean)?;
 
-                                for msg in &mut normalized.messages {
-                                    if msg.get("role").and_then(|r| r.as_str()) == Some("system") {
-                                        if let Some(existing) = msg.get("content").and_then(|c| c.as_str()) {
-                                            let merged = format!("{}{}", context_block, existing);
-                                            msg["content"] = serde_json::Value::String(merged);
-                                            injected_into_system = true;
-                                            break;
-                                        }
-                                    }
-                                }
+        let data_dir = self.data_dir().await;
+        let settings = crate::proxy::handoff::load_settings(&data_dir);
+        if !settings.enabled {
+            return None;
+        }
 
-                                if !injected_into_system {
-                                    normalized.messages.insert(
-                                        0,
-                                        serde_json::json!({
-                                            "role": "system",
-                                            "content": context_block.trim()
-                                        }),
-                                    );
-                                }
+        let mut record = crate::proxy::handoff::seal_session(&live, reason);
+        if !record.is_substantive() {
+            eprintln!("[KeyKing:Handoff] Skipped empty session {} (nothing to hand off)", clean);
+            return None;
+        }
 
-                                eprintln!(
-                                    "[KeyKing:Context] Injected automatic workspace context for project '{}' (session: {})",
-                                    project.name, clean_key
-                                );
-                            }
-                        }
-                    }
+        if settings.llm_summary_enabled {
+            crate::proxy::handoff::enrich_with_narrative(
+                &mut record,
+                live.last_user_message.as_deref(),
+                &settings.summary_model,
+                self.local_port(),
+            )
+            .await;
+        }
+
+        let file = data_dir.join("handoffs.json");
+        match crate::proxy::handoff::persist_handoff(&file, record) {
+            Ok(stored) => {
+                eprintln!(
+                    "[KeyKing:Handoff] Sealed session for '{}' — {} commits, {} files, {} turns ({})",
+                    live.project_name,
+                    stored.commits.len(),
+                    stored.files_touched.len(),
+                    stored.turn_count,
+                    reason
+                );
+                if let Some(handle) = &self.app_handle {
+                    handle.emit("handoff-sealed", &stored).ok();
+                }
+                Some(stored)
+            }
+            Err(e) => {
+                eprintln!("[KeyKing:Handoff] Failed to persist handoff: {}", e);
+                None
+            }
+        }
+    }
+
+    /// Port the local gateway actually bound to, for self-directed calls.
+    fn local_port(&self) -> u16 {
+        self.bound_port.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Seal every session that has gone quiet. Backstop for crashes, `kill -9`, and
+    /// clients that were never launched through a KeyKing wrapper.
+    pub async fn sweep_idle_sessions(&self) {
+        let data_dir = self.data_dir().await;
+        let settings = crate::proxy::handoff::load_settings(&data_dir);
+        if !settings.enabled {
+            return;
+        }
+
+        let now = crate::proxy::handoff::now_secs();
+        let stale: Vec<String> = self
+            .live_sessions
+            .read()
+            .await
+            .iter()
+            .filter(|(_, live)| live.is_idle(settings.idle_timeout_secs, now))
+            .map(|(key, _)| key.clone())
+            .collect();
+
+        for key in stale {
+            self.seal_session(&key, "idle_timeout").await;
+        }
+    }
+
+    /// Snapshot of in-flight sessions, for the desktop UI.
+    pub async fn live_session_list(&self) -> Vec<crate::proxy::handoff::LiveSession> {
+        self.live_sessions.read().await.values().cloned().collect()
+    }
+
+    /// Tracks the session and, on its first turn, injects the project context
+    /// (§3 of design spec) plus the replayed handoffs from previous sessions.
+    pub async fn maybe_inject_context(&self, client_key: &str, normalized: &mut NormalizedRequest) {
+        let clean_key = client_key.trim();
+        let Some((project_id, _nonce)) = crate::proxy::context::parse_project_session_key(clean_key) else {
+            return;
+        };
+        let project_id = project_id.to_string();
+
+        // Every turn is tracked, not just the injected one — the handoff needs the
+        // full turn count and the latest user intent, not a snapshot of turn 1.
+        self.track_turn(clean_key, &project_id, normalized).await;
+
+        {
+            let injected = self.injected_sessions.read().await;
+            if injected.contains(clean_key) {
+                return;
+            }
+        }
+        {
+            let mut injected = self.injected_sessions.write().await;
+            injected.insert(clean_key.to_string());
+        }
+
+        let data_dir = self.data_dir().await;
+        let artifacts_file = data_dir.join("artifacts.json");
+        let handoffs_file = data_dir.join("handoffs.json");
+
+        let Some(project) = Self::lookup_project(&data_dir, &project_id) else {
+            return;
+        };
+
+        let p_path = std::path::PathBuf::from(&project.path);
+        let Ok(assembled) = crate::proxy::context::assemble_project_context(
+            &p_path,
+            &project.name,
+            Some(&project.id),
+            Some(&artifacts_file),
+            Some(&handoffs_file),
+        ) else {
+            return;
+        };
+
+        let context_block = assembled.wrapped_context;
+        let mut injected_into_system = false;
+
+        for msg in &mut normalized.messages {
+            if msg.get("role").and_then(|r| r.as_str()) == Some("system") {
+                if let Some(existing) = msg.get("content").and_then(|c| c.as_str()) {
+                    let merged = format!("{}{}", context_block, existing);
+                    msg["content"] = serde_json::Value::String(merged);
+                    injected_into_system = true;
+                    break;
                 }
             }
         }
+
+        if !injected_into_system {
+            normalized.messages.insert(
+                0,
+                serde_json::json!({
+                    "role": "system",
+                    "content": context_block.trim()
+                }),
+            );
+        }
+
+        eprintln!(
+            "[KeyKing:Context] Injected automatic workspace context for project '{}' (session: {})",
+            project.name, clean_key
+        );
     }
 
     async fn update_quota_from_headers(&self, key_id: &str, provider: &str, headers: &reqwest::header::HeaderMap) {
@@ -1572,6 +1783,48 @@ impl ProxyRouter {
         }
     }
 
+    /// `POST /session/open` — a KeyKing wrapper announcing an agent launch.
+    /// Anchors the git delta and records the harness before the agent's first turn.
+    pub async fn handle_session_open(
+        State(router): State<Arc<Self>>,
+        Json(body): Json<serde_json::Value>,
+    ) -> Response {
+        let session_key = body.get("session_key").and_then(|v| v.as_str()).unwrap_or("");
+        let harness = body.get("harness").and_then(|v| v.as_str()).unwrap_or("unknown");
+
+        if session_key.is_empty() {
+            return (StatusCode::BAD_REQUEST, Json(json!({"error": "session_key is required"}))).into_response();
+        }
+
+        let opened = router.open_session(session_key, harness).await;
+        (StatusCode::OK, Json(json!({ "opened": opened }))).into_response()
+    }
+
+    /// `POST /session/seal` — a KeyKing wrapper reporting that its agent exited.
+    /// Never fails the caller: a wrapper shutting down must not block on us.
+    pub async fn handle_session_seal(
+        State(router): State<Arc<Self>>,
+        Json(body): Json<serde_json::Value>,
+    ) -> Response {
+        let session_key = body.get("session_key").and_then(|v| v.as_str()).unwrap_or("");
+        let reason = body.get("reason").and_then(|v| v.as_str()).unwrap_or("wrapper_exit");
+
+        if session_key.is_empty() {
+            return (StatusCode::BAD_REQUEST, Json(json!({"error": "session_key is required"}))).into_response();
+        }
+
+        match router.seal_session(session_key, reason).await {
+            Some(record) => (StatusCode::OK, Json(json!({ "sealed": true, "handoff": record }))).into_response(),
+            None => (StatusCode::OK, Json(json!({ "sealed": false }))).into_response(),
+        }
+    }
+
+    /// `GET /session/live` — in-flight sessions, for the desktop UI and `keyking handoff`.
+    pub async fn handle_session_live(State(router): State<Arc<Self>>) -> Response {
+        let sessions = router.live_session_list().await;
+        (StatusCode::OK, Json(json!({ "sessions": sessions }))).into_response()
+    }
+
     pub async fn handle_models(State(_router): State<Arc<Self>>) -> impl IntoResponse {
         let models = serde_json::json!({
             "object": "list",
@@ -1785,4 +2038,284 @@ mod tests {
         assert_eq!(req2.messages.len(), 1); // Not injected again!
         assert_eq!(req2.messages[0]["role"], "user");
     }
+
+    // -----------------------------------------------------------------------
+    // Session handoff lifecycle
+    // -----------------------------------------------------------------------
+
+    /// Build a router over a temp vault containing one registered git project.
+    fn handoff_fixture() -> (tempfile::TempDir, std::path::PathBuf, Arc<ProxyRouter>) {
+        let dir = tempfile::tempdir().unwrap();
+        let project_dir = dir.path().join("wsp");
+        std::fs::create_dir(&project_dir).unwrap();
+        std::fs::write(project_dir.join("Cargo.toml"), "[package]\nname=\"wsp\"").unwrap();
+
+        let run = |args: &[&str]| {
+            std::process::Command::new("git")
+                .args(args)
+                .current_dir(&project_dir)
+                .output()
+                .expect("git available");
+        };
+        run(&["init", "-q"]);
+        run(&["config", "user.email", "t@keyking.local"]);
+        run(&["config", "user.name", "T"]);
+        run(&["config", "commit.gpgsign", "false"]);
+        run(&["add", "."]);
+        run(&["commit", "-q", "-m", "chore: base"]);
+
+        let projects = vec![crate::commands::ProjectRecord {
+            id: "prj_h1".to_string(),
+            name: "Handoff WS".to_string(),
+            path: project_dir.to_string_lossy().to_string(),
+            tech_stack: "Rust".to_string(),
+            default_harness: "claude".to_string(),
+            preferred_model: "claude-3-7-sonnet".to_string(),
+            active_goal: "Ship".to_string(),
+            created_at: 100,
+            updated_at: 100,
+        }];
+        std::fs::write(
+            dir.path().join("projects.json"),
+            serde_json::to_string(&projects).unwrap(),
+        )
+        .unwrap();
+
+        let vault_state = Arc::new(crate::commands::VaultState::new(crate::vault::Vault::new(
+            dir.path().to_path_buf(),
+        )));
+        let router = Arc::new(ProxyRouter::new(
+            vault_state,
+            Arc::new("kk-system".to_string()),
+            None,
+        ));
+        (dir, project_dir, router)
+    }
+
+    fn req_with(messages: Vec<serde_json::Value>) -> NormalizedRequest {
+        NormalizedRequest {
+            model: "claude-3-7-sonnet".to_string(),
+            messages,
+            temperature: None,
+            max_tokens: None,
+            stream: None,
+            top_p: None,
+            frequency_penalty: None,
+            presence_penalty: None,
+            extra: std::collections::HashMap::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn tracks_every_turn_not_just_the_injected_one() {
+        let (_dir, _proj, router) = handoff_fixture();
+        let key = "kk-proj-prj_h1-sess0001";
+
+        for i in 0..3 {
+            let mut req = req_with(vec![json!({"role": "user", "content": format!("turn {}", i)})]);
+            router.maybe_inject_context(key, &mut req).await;
+        }
+
+        let live = router.live_session_list().await;
+        assert_eq!(live.len(), 1);
+        assert_eq!(live[0].turn_count, 3, "all three turns must be counted");
+        assert_eq!(live[0].objective.as_deref(), Some("turn 0"), "first turn is the objective");
+        assert_eq!(live[0].last_user_message.as_deref(), Some("turn 2"));
+    }
+
+    #[tokio::test]
+    async fn open_session_records_the_harness_the_key_cannot_carry() {
+        let (_dir, _proj, router) = handoff_fixture();
+        let key = "kk-proj-prj_h1-sess0002";
+
+        assert!(router.open_session(key, "aider").await);
+
+        let mut req = req_with(vec![json!({"role": "user", "content": "hi"})]);
+        router.maybe_inject_context(key, &mut req).await;
+
+        let live = router.live_session_list().await;
+        assert_eq!(live[0].harness, "aider", "wrapper-declared harness must survive the first turn");
+        assert_eq!(live[0].turn_count, 1);
+    }
+
+    #[tokio::test]
+    async fn lazily_opens_sessions_for_clients_without_a_wrapper() {
+        let (_dir, _proj, router) = handoff_fixture();
+        let key = "kk-proj-prj_h1-sess0003";
+
+        let mut req = req_with(vec![json!({"role": "user", "content": "no wrapper here"})]);
+        router.maybe_inject_context(key, &mut req).await;
+
+        let live = router.live_session_list().await;
+        assert_eq!(live.len(), 1);
+        assert_eq!(live[0].harness, "unknown");
+    }
+
+    #[tokio::test]
+    async fn seal_persists_a_handoff_and_clears_the_live_session() {
+        let (dir, project_dir, router) = handoff_fixture();
+        let key = "kk-proj-prj_h1-sess0004";
+
+        router.open_session(key, "claude").await;
+        let mut req = req_with(vec![json!({"role": "user", "content": "add a feature"})]);
+        router.maybe_inject_context(key, &mut req).await;
+
+        // Work happens during the session.
+        std::fs::write(project_dir.join("feature.rs"), "fn f() {}").unwrap();
+        for args in [
+            vec!["add", "."],
+            vec!["commit", "-q", "-m", "feat: add feature"],
+        ] {
+            std::process::Command::new("git").args(&args).current_dir(&project_dir).output().unwrap();
+        }
+
+        let sealed = router.seal_session(key, "wrapper_exit").await.expect("session should seal");
+        assert_eq!(sealed.harness, "claude");
+        assert_eq!(sealed.objective.as_deref(), Some("add a feature"));
+        assert_eq!(sealed.commits.len(), 1);
+        assert!(sealed.commits[0].contains("feat: add feature"));
+
+        assert!(router.live_session_list().await.is_empty(), "sealed session must leave the ledger");
+
+        let stored = crate::proxy::handoff::load_handoffs(&dir.path().join("handoffs.json"));
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].project_id, "prj_h1");
+    }
+
+    #[tokio::test]
+    async fn sealing_an_unknown_key_is_a_no_op() {
+        let (_dir, _proj, router) = handoff_fixture();
+        assert!(router.seal_session("kk-proj-prj_h1-neverseen", "wrapper_exit").await.is_none());
+        assert!(router.seal_session("kk-zero-config", "wrapper_exit").await.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_sealed_handoff_is_replayed_into_the_next_session() {
+        let (_dir, project_dir, router) = handoff_fixture();
+
+        // Session one does some work and seals.
+        let first = "kk-proj-prj_h1-sessaaa1";
+        router.open_session(first, "claude").await;
+        let mut req = req_with(vec![json!({"role": "user", "content": "wire the seal endpoint"})]);
+        router.maybe_inject_context(first, &mut req).await;
+        std::fs::write(project_dir.join("seal.rs"), "fn seal() {}").unwrap();
+        for args in [vec!["add", "."], vec!["commit", "-q", "-m", "feat: seal endpoint"]] {
+            std::process::Command::new("git").args(&args).current_dir(&project_dir).output().unwrap();
+        }
+        router.seal_session(first, "wrapper_exit").await.expect("seals");
+
+        // Session two must be told about it on its very first turn.
+        let second = "kk-proj-prj_h1-sessbbb2";
+        let mut req2 = req_with(vec![json!({"role": "user", "content": "continue"})]);
+        router.maybe_inject_context(second, &mut req2).await;
+
+        let sys = req2.messages[0]["content"].as_str().unwrap();
+        assert!(sys.contains("Session Handoff"), "handoff section must be present");
+        assert!(sys.contains("feat: seal endpoint"), "previous commits must be replayed");
+        assert!(sys.contains("wire the seal endpoint"), "previous objective must be replayed");
+    }
+
+    #[tokio::test]
+    async fn first_ever_session_is_told_there_is_no_history() {
+        let (_dir, _proj, router) = handoff_fixture();
+        let mut req = req_with(vec![json!({"role": "user", "content": "start"})]);
+        router.maybe_inject_context("kk-proj-prj_h1-sessfirst", &mut req).await;
+
+        let sys = req.messages[0]["content"].as_str().unwrap();
+        assert!(sys.contains("this is the first one"));
+    }
+
+    #[tokio::test]
+    async fn idle_sweeper_seals_only_stale_sessions() {
+        let (dir, project_dir, router) = handoff_fixture();
+
+        let stale = "kk-proj-prj_h1-sessold01";
+        let fresh = "kk-proj-prj_h1-sessnew01";
+        router.open_session(stale, "claude").await;
+        router.open_session(fresh, "aider").await;
+
+        // Give the stale session something worth sealing, then age it out.
+        std::fs::write(project_dir.join("stale.rs"), "fn s() {}").unwrap();
+        {
+            let mut sessions = router.live_sessions.write().await;
+            let s = sessions.get_mut(stale).unwrap();
+            s.turn_count = 5;
+            s.last_seen_at = crate::proxy::handoff::now_secs() - 99_999;
+        }
+
+        router.sweep_idle_sessions().await;
+
+        let live = router.live_session_list().await;
+        assert_eq!(live.len(), 1, "only the stale session should be swept");
+        assert_eq!(live[0].session_key, fresh);
+
+        let stored = crate::proxy::handoff::load_handoffs(&dir.path().join("handoffs.json"));
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].seal_reason, "idle_timeout");
+    }
+
+    #[tokio::test]
+    async fn disabling_handoffs_stops_capture_entirely() {
+        let (dir, _proj, router) = handoff_fixture();
+        let settings = crate::proxy::handoff::HandoffSettings {
+            enabled: false,
+            ..Default::default()
+        };
+        crate::proxy::handoff::save_settings(dir.path(), &settings).unwrap();
+
+        let key = "kk-proj-prj_h1-sessoff01";
+        assert!(!router.open_session(key, "claude").await);
+
+        let mut req = req_with(vec![json!({"role": "user", "content": "hi"})]);
+        router.maybe_inject_context(key, &mut req).await;
+
+        assert!(router.live_session_list().await.is_empty(), "nothing tracked when disabled");
+    }
+
+    #[tokio::test]
+    async fn objective_capture_can_be_turned_off() {
+        let (dir, _proj, router) = handoff_fixture();
+        let settings = crate::proxy::handoff::HandoffSettings {
+            capture_objective: false,
+            ..Default::default()
+        };
+        crate::proxy::handoff::save_settings(dir.path(), &settings).unwrap();
+
+        let key = "kk-proj-prj_h1-sessnoobj";
+        let mut req = req_with(vec![json!({"role": "user", "content": "sensitive prompt"})]);
+        router.maybe_inject_context(key, &mut req).await;
+
+        let live = router.live_session_list().await;
+        assert!(live[0].objective.is_none(), "objective must not be stored when disabled");
+    }
+
+    #[tokio::test]
+    async fn reads_user_text_from_anthropic_content_blocks() {
+        let (_dir, _proj, router) = handoff_fixture();
+        let key = "kk-proj-prj_h1-sessblock";
+
+        let mut req = req_with(vec![json!({
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "block form intent"},
+                {"type": "image", "source": {}}
+            ]
+        })]);
+        router.maybe_inject_context(key, &mut req).await;
+
+        let live = router.live_session_list().await;
+        assert_eq!(live[0].objective.as_deref(), Some("block form intent"));
+    }
+
+    #[tokio::test]
+    async fn non_project_keys_are_never_tracked() {
+        let (_dir, _proj, router) = handoff_fixture();
+        let mut req = req_with(vec![json!({"role": "user", "content": "hello"})]);
+
+        router.maybe_inject_context("kk-zero-config", &mut req).await;
+
+        assert_eq!(req.messages.len(), 1, "zero-config traffic is untouched");
+        assert!(router.live_session_list().await.is_empty());
+    }
+
 }
