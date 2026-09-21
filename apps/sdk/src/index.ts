@@ -1,7 +1,9 @@
 import { decryptVault } from "./vault.js";
-import { routeRequest, resolveProvider } from "./router.js";
+import { routeRequest, resolveProvider, reportEarlyFailure } from "./router.js";
 import type {
   KeyKingConfig,
+  CompleteInfo,
+  RequestOptions,
   RoutingRule,
   VaultEntry,
   ChatCompletionRequest,
@@ -29,6 +31,13 @@ export type {
   ChatCompletionChunk,
   ChatCompletionChunkChoice,
   CompletionUsage,
+  PromptTokensDetails,
+  ChatCompletionChunkToolCall,
+  CompleteInfo,
+  RequestOptions,
+  RoutingAttempt,
+  KeyKingMeta,
+  FailureKind,
   Tool,
   ToolCall,
   ResponseFormat,
@@ -39,6 +48,7 @@ export {
   KeyKingError,
   VaultDecryptionError,
   ProviderError,
+  RequestAbortedError,
   NoProviderError,
   AllProvidersFailedError,
 } from "./types.js";
@@ -52,38 +62,37 @@ import { CircuitBreaker, QuotaMap } from "./quota.js";
 
 const DEFAULT_TIMEOUT = 60_000; // 60s per attempt timeout default
 const DEFAULT_OVERALL_TIMEOUT = 120_000; // 2 minutes total cascade deadline
-const DEFAULT_MAX_RETRIES = 3;
+const DEFAULT_IDLE_TIMEOUT = 30_000; // max gap between stream chunks
 
 // ─── Completions API ─────────────────────────────────────────────────────────
 
-class Completions {
-  private readonly getEntries: () => Promise<VaultEntry[]>;
-  private readonly timeout: number;
-  private readonly overallTimeout: number;
-  private readonly maxRetries: number;
-  private readonly debug: boolean;
-  private readonly routingRules?: RoutingRule[];
-  private readonly circuitBreaker: CircuitBreaker;
-  private readonly quotaMap: QuotaMap;
+interface CompletionsOptions {
+  getEntries: () => Promise<VaultEntry[]>;
+  timeout: number;
+  timeoutMs?: number;
+  idleTimeoutMs: number;
+  onComplete?: (info: CompleteInfo) => void | Promise<void>;
+  /** Strings (vault string, password) that must never appear in errors or logs. */
+  secrets: string[];
+  overallTimeout: number;
+  /** Explicit tier cap; `undefined` means auto (walk every tier that has a key). */
+  maxRetries?: number;
+  keysPerTier?: number;
+  debug: boolean;
+  circuitBreaker: CircuitBreaker;
+  quotaMap: QuotaMap;
+  routingRules?: RoutingRule[];
+}
 
-  constructor(
-    getEntries: () => Promise<VaultEntry[]>,
-    timeout: number,
-    overallTimeout: number,
-    maxRetries: number,
-    debug: boolean,
-    circuitBreaker: CircuitBreaker,
-    quotaMap: QuotaMap,
-    routingRules?: RoutingRule[]
-  ) {
-    this.getEntries = getEntries;
-    this.timeout = timeout;
-    this.overallTimeout = overallTimeout;
-    this.maxRetries = maxRetries;
-    this.debug = debug;
-    this.circuitBreaker = circuitBreaker;
-    this.quotaMap = quotaMap;
-    this.routingRules = routingRules;
+class Completions {
+  private readonly opts: CompletionsOptions;
+
+  constructor(opts: CompletionsOptions) {
+    this.opts = opts;
+  }
+
+  private get debug() {
+    return this.opts.debug;
   }
 
   /**
@@ -98,27 +107,39 @@ class Completions {
    * console.log(response.choices[0].message.content);
    * ```
    */
-  async create(request: ChatCompletionRequest & { stream: true }): Promise<AsyncGenerator<ChatCompletionChunk, void, unknown>>;
-  async create(request: ChatCompletionRequest & { stream?: false | undefined }): Promise<ChatCompletionResponse>;
-  async create(request: ChatCompletionRequest): Promise<ChatCompletionResponse | AsyncGenerator<ChatCompletionChunk, void, unknown>> {
-    const entries = await this.getEntries();
+  async create(request: ChatCompletionRequest & { stream: true }, options?: RequestOptions): Promise<AsyncGenerator<ChatCompletionChunk, void, unknown>>;
+  async create(request: ChatCompletionRequest & { stream?: false | undefined }, options?: RequestOptions): Promise<ChatCompletionResponse>;
+  async create(request: ChatCompletionRequest, options: RequestOptions = {}): Promise<ChatCompletionResponse | AsyncGenerator<ChatCompletionChunk, void, unknown>> {
+    let entries: VaultEntry[];
+    try {
+      entries = await this.opts.getEntries();
+    } catch (err) {
+      // onComplete fires exactly once per call, even when the vault can't be decrypted.
+      reportEarlyFailure(err, request.model, request.stream === true, [this.opts.onComplete, options.onComplete], this.opts.secrets, this.debug);
+      throw err;
+    }
 
     if (this.debug) {
-      const providers = [...new Set(entries.map((e) => e.provider))];
+      const providers = [...new Set(entries.map((e: VaultEntry) => e.provider))];
       console.error(`[keyking] Vault loaded: ${entries.length} keys [${providers.join(", ")}]`);
       const primary = resolveProvider(request.model);
       console.error(`[keyking] Model "${request.model}" → primary: ${primary ?? "unknown"}`);
     }
 
     return routeRequest(request, entries, {
-      timeout: this.timeout,
-      overallTimeout: this.overallTimeout,
-      maxRetries: this.maxRetries,
-      debug: this.debug,
-      routingRules: this.routingRules,
-      circuitBreaker: this.circuitBreaker,
-      quotaMap: this.quotaMap,
-    });
+      timeout: this.opts.timeout,
+      timeoutMs: this.opts.timeoutMs,
+      idleTimeoutMs: this.opts.idleTimeoutMs,
+      onComplete: this.opts.onComplete,
+      secrets: this.opts.secrets,
+      overallTimeout: this.opts.overallTimeout,
+      maxRetries: this.opts.maxRetries ?? 0,
+      keysPerTier: this.opts.keysPerTier,
+      debug: this.opts.debug,
+      routingRules: this.opts.routingRules,
+      circuitBreaker: this.opts.circuitBreaker,
+      quotaMap: this.opts.quotaMap,
+    }, options);
   }
 }
 
@@ -127,26 +148,8 @@ class Completions {
 class Chat {
   public readonly completions: Completions;
 
-  constructor(
-    getEntries: () => Promise<VaultEntry[]>,
-    timeout: number,
-    overallTimeout: number,
-    maxRetries: number,
-    debug: boolean,
-    circuitBreaker: CircuitBreaker,
-    quotaMap: QuotaMap,
-    routingRules?: RoutingRule[]
-  ) {
-    this.completions = new Completions(
-      getEntries,
-      timeout,
-      overallTimeout,
-      maxRetries,
-      debug,
-      circuitBreaker,
-      quotaMap,
-      routingRules
-    );
+  constructor(opts: CompletionsOptions) {
+    this.completions = new Completions(opts);
   }
 }
 
@@ -203,21 +206,24 @@ export class KeyKing {
     this.password = password;
     this.debug = config.debug ?? false;
 
-    const timeout = config.timeout ?? DEFAULT_TIMEOUT;
-    const overallTimeout = config.overallTimeout ?? DEFAULT_OVERALL_TIMEOUT;
-    const maxRetries = config.maxRetries ?? DEFAULT_MAX_RETRIES;
-
     // Bind the lazy getter so vault is decrypted on first use, not at construction
-    this.chat = new Chat(
-      () => this.getEntries(),
-      timeout,
-      overallTimeout,
-      maxRetries,
-      this.debug,
-      this.circuitBreaker,
-      this.quotaMap,
-      config.routingRules
-    );
+    this.chat = new Chat({
+      getEntries: () => this.getEntries(),
+      timeout: config.timeout ?? DEFAULT_TIMEOUT,
+      timeoutMs: config.timeoutMs,
+      idleTimeoutMs: config.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT,
+      onComplete: config.onComplete,
+      secrets: [vault, password],
+      overallTimeout: config.overallTimeout ?? DEFAULT_OVERALL_TIMEOUT,
+      // Left undefined → auto mode (walk every tier with a key). An explicit
+      // number hard-caps the cascade.
+      maxRetries: config.maxRetries,
+      keysPerTier: config.keysPerTier,
+      debug: this.debug,
+      circuitBreaker: this.circuitBreaker,
+      quotaMap: this.quotaMap,
+      routingRules: config.routingRules,
+    });
   }
 
   /**
@@ -229,12 +235,19 @@ export class KeyKing {
       if (this.debug) {
         console.error("[keyking] Decrypting vault...");
       }
-      this.cachedEntries = decryptVault(this.vaultString, this.password).then((entries) => {
+      const pending = decryptVault(this.vaultString, this.password).then((entries) => {
         if (this.debug) {
           console.error(`[keyking] Vault decrypted: ${entries.length} entries`);
         }
         return entries;
       });
+      // Cache the promise so concurrent callers share one decryption, but if it
+      // rejects, clear the cache so a later call can retry instead of being
+      // permanently poisoned by one transient failure.
+      pending.catch(() => {
+        if (this.cachedEntries === pending) this.cachedEntries = null;
+      });
+      this.cachedEntries = pending;
     }
     return this.cachedEntries;
   }

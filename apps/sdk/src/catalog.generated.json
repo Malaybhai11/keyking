@@ -7,7 +7,7 @@
     "category_label": "Gateways & Aggregators",
     "website": "https://aimlapi.com",
     "has_free": false,
-    "free_note": "Free tier paused (2026) — AI/ML API is now pay-as-you-go only (min $20 top-up); no recurring free credits.",
+    "free_note": "Free tier paused (2026) \u2014 AI/ML API is now pay-as-you-go only (min $20 top-up); no recurring free credits.",
     "color": "#6366F1",
     "auth_hint": null,
     "text_icon": "AI",
@@ -278,7 +278,7 @@
     "category_label": "Inference Acceleration",
     "website": "https://friendli.ai",
     "has_free": true,
-    "free_note": "Free tier for serverless inference — no credit card required",
+    "free_note": "Free tier for serverless inference \u2014 no credit card required",
     "color": "#EC4899",
     "auth_hint": null,
     "text_icon": "FR",
@@ -352,7 +352,7 @@
     "has_free": false,
     "free_note": null,
     "color": "#6E3AD3",
-    "auth_hint": "Paste your __client cookie value from .clerk.agent.adapta.one (DevTools → Application → Cookies)",
+    "auth_hint": "Paste your __client cookie value from .clerk.agent.adapta.one (DevTools \u2192 Application \u2192 Cookies)",
     "text_icon": "AW",
     "format": "openai",
     "base_url": "https://agent.adapta.one/api/chat/stream/v1",
@@ -408,7 +408,7 @@
     "has_free": false,
     "free_note": null,
     "color": "#000000",
-    "auth_hint": "Paste only the token_v2 cookie VALUE from app.notion.com (DevTools → Application → Cookies → token_v2). ",
+    "auth_hint": "Paste only the token_v2 cookie VALUE from app.notion.com (DevTools \u2192 Application \u2192 Cookies \u2192 token_v2). ",
     "text_icon": "NW",
     "format": "openai",
     "base_url": "https://app.notion.com/api/v3/runInferenceTranscript",
@@ -1193,12 +1193,12 @@
     "models": [
       {
         "id": "auto",
-        "name": "Auto (Code · Server Picks)",
+        "name": "Auto (Code \u00b7 Server Picks)",
         "context_length": null
       },
       {
         "id": "work",
-        "name": "Work (Auto · fast)",
+        "name": "Work (Auto \u00b7 fast)",
         "context_length": null
       },
       {
@@ -1248,7 +1248,7 @@
     "has_free": false,
     "free_note": null,
     "color": "#FF6363",
-    "auth_hint": "Unofficial integration — uses your Raycast Pro subscription via credentials from the macOS app (Auto-Import or manual capture). May break on Raycast updates. Not for redistribution; personal use only.",
+    "auth_hint": "Unofficial integration \u2014 uses your Raycast Pro subscription via credentials from the macOS app (Auto-Import or manual capture). May break on Raycast updates. Not for redistribution; personal use only.",
     "text_icon": "RC",
     "format": "openai",
     "base_url": "https://backend.raycast.com/api/v1/ai",
@@ -1422,7 +1422,7 @@
     "category_label": "Web / Session",
     "website": "https://www.meta.ai",
     "has_free": true,
-    "free_note": "Free with login — Meta AI platform with Llama models.",
+    "free_note": "Free with login \u2014 Meta AI platform with Llama models.",
     "color": "#0866FF",
     "auth_hint": "Paste your ecto_1_sess cookie AND the ecto1:... WS auth token from meta.ai. ",
     "text_icon": "MS",
@@ -1458,9 +1458,9 @@
     "category_label": "Web / Session",
     "website": "https://arena.ai",
     "has_free": true,
-    "free_note": "Free model comparison platform (formerly LMArena) at arena.ai — Direct-chat catalog of chat models (GPT, Claude, Gemini, Llama, …). No subscription required.",
+    "free_note": "Free model comparison platform (formerly LMArena) at arena.ai \u2014 Direct-chat catalog of chat models (GPT, Claude, Gemini, Llama, \u2026). No subscription required.",
     "color": "#FF6B6B",
-    "auth_hint": "Paste the full Cookie header from arena.ai (DevTools → Network → request → Cookie). Include arena-auth-prod-v1.0/.1… and cf_clearance/__cf_bm when present. OmniRoute uses Chrome TLS impersonation; if Arena still 403s, set providerSpecificData.recaptchaV3Token from a live browser session.",
+    "auth_hint": "Paste the full Cookie header from arena.ai (DevTools \u2192 Network \u2192 request \u2192 Cookie). Include arena-auth-prod-v1.0/.1\u2026 and cf_clearance/__cf_bm when present. OmniRoute uses Chrome TLS impersonation; if Arena still 403s, set providerSpecificData.recaptchaV3Token from a live browser session.",
     "text_icon": "AR",
     "format": "openai",
     "base_url": "https://arena.ai/nextjs-api/stream/create-evaluation",
@@ -2392,9 +2392,9 @@
     "category_label": "Free & No-Auth",
     "website": "https://playground.ai.cloudflare.com",
     "has_free": true,
-    "free_note": "Free — Cloudflare",
+    "free_note": "Free \u2014 Cloudflare",
     "color": "#F38020",
-    "auth_hint": "No credentials required — anonymous browser sessions over a reverse-engineered cf_agent WebSocket protocol (Playwright transport).",
+    "auth_hint": "No credentials required \u2014 anonymous browser sessions over a reverse-engineered cf_agent WebSocket protocol (Playwright transport).",
     "text_icon": "CF",
     "format": "openai",
     "base_url": "https://playground.ai.cloudflare.com",
@@ -2515,7 +2515,7 @@
     "has_free": false,
     "free_note": null,
     "color": "#1A56DB",
-    "auth_hint": "Paste your token cookie and email separated by a space: open DevTools → Application → Cookies → .innerai.com, copy the token value, then append a space and your Inner.ai login email. Example: eyJhbG... user@example.com",
+    "auth_hint": "Paste your token cookie and email separated by a space: open DevTools \u2192 Application \u2192 Cookies \u2192 .innerai.com, copy the token value, then append a space and your Inner.ai login email. Example: eyJhbG... user@example.com",
     "text_icon": "IA",
     "format": "openai",
     "base_url": "https://chatapi.innerai.com/chat",
@@ -2898,7 +2898,7 @@
     "category_label": "Regional & Sovereign",
     "website": "https://01.ai",
     "has_free": false,
-    "free_note": "No free API tier (2026) — Yi-Light retired; platform.01.ai is pay-as-you-go (Yi-Lightning paid). Open weights are download-only.",
+    "free_note": "No free API tier (2026) \u2014 Yi-Light retired; platform.01.ai is pay-as-you-go (Yi-Lightning paid). Open weights are download-only.",
     "color": "#10B981",
     "auth_hint": "Get API key at platform.lingyiwanwu.com",
     "text_icon": "YI",
@@ -2926,7 +2926,7 @@
     "has_free": false,
     "free_note": null,
     "color": "#4D6BFE",
-    "auth_hint": "Paste your userToken from chat.deepseek.com — DevTools → Application → Local Storage → userToken",
+    "auth_hint": "Paste your userToken from chat.deepseek.com \u2014 DevTools \u2192 Application \u2192 Local Storage \u2192 userToken",
     "text_icon": "DS",
     "format": "openai",
     "base_url": "https://chat.deepseek.com/api/v0/chat/completion",
@@ -3200,7 +3200,7 @@
     "has_free": false,
     "free_note": null,
     "color": "#2563EB",
-    "auth_hint": "Paste access_token from www.kimi.ai DevTools → Application → Local Storage. A legacy kimi-auth cookie is also accepted.",
+    "auth_hint": "Paste access_token from www.kimi.ai DevTools \u2192 Application \u2192 Local Storage. A legacy kimi-auth cookie is also accepted.",
     "text_icon": "KW",
     "format": "openai",
     "base_url": "https://www.kimi.ai",
@@ -3229,7 +3229,7 @@
     "category_label": "Frontier Labs",
     "website": "https://groq.com",
     "has_free": true,
-    "free_note": "Free tier: 30 RPM / 14.4K RPD — no credit card",
+    "free_note": "Free tier: 30 RPM / 14.4K RPD \u2014 no credit card",
     "color": "#F55036",
     "auth_hint": null,
     "text_icon": "GQ",
@@ -3362,7 +3362,7 @@
     "category_label": "Inference Acceleration",
     "website": "https://inference.cerebras.ai",
     "has_free": true,
-    "free_note": "Free Trial: 1M tokens/day, 30K TPM, 5 RPM — no credit card.",
+    "free_note": "Free Trial: 1M tokens/day, 30K TPM, 5 RPM \u2014 no credit card.",
     "color": "#FF4F00",
     "auth_hint": null,
     "text_icon": "CB",
@@ -3520,7 +3520,7 @@
     "category_label": "Regional & Sovereign",
     "website": "https://xinghuo.xfyun.cn",
     "has_free": true,
-    "free_note": "Spark Lite free (alias for iflytek), but ToS restricts to personal/non-commercial use and prohibits relaying access to third parties — use with caution.",
+    "free_note": "Spark Lite free (alias for iflytek), but ToS restricts to personal/non-commercial use and prohibits relaying access to third parties \u2014 use with caution.",
     "color": "#0066FF",
     "auth_hint": "Get API key at console.xfyun.cn",
     "text_icon": "SD",
@@ -3991,17 +3991,17 @@
     "models": [
       {
         "id": "meta-llama/Llama-3.3-70B-Instruct-Turbo-Free",
-        "name": "Llama 3.3 70B Turbo (🆓 Free)",
+        "name": "Llama 3.3 70B Turbo (\ud83c\udd93 Free)",
         "context_length": null
       },
       {
         "id": "meta-llama/Llama-Vision-Free",
-        "name": "Llama Vision (🆓 Free)",
+        "name": "Llama Vision (\ud83c\udd93 Free)",
         "context_length": null
       },
       {
         "id": "deepseek-ai/DeepSeek-R1-Distill-Llama-70B-Free",
-        "name": "DeepSeek R1 Distill 70B (🆓 Free)",
+        "name": "DeepSeek R1 Distill 70B (\ud83c\udd93 Free)",
         "context_length": null
       },
       {
@@ -4288,7 +4288,7 @@
     "category_label": "Gateways & Aggregators",
     "website": "https://freetheai.xyz",
     "has_free": true,
-    "free_note": "Free OpenAI-compatible gateway — sign up via Discord for an API key.",
+    "free_note": "Free OpenAI-compatible gateway \u2014 sign up via Discord for an API key.",
     "color": "#22C55E",
     "auth_hint": "Join the FreeTheAi Discord to get your free API key.",
     "text_icon": "FTA",
@@ -4318,15 +4318,15 @@
   },
   "g4f-groq": {
     "id": "g4f-groq",
-    "name": "g4f.space — Groq",
+    "name": "g4f.space \u2014 Groq",
     "alias": "g4fgroq",
     "category": "gateways",
     "category_label": "Gateways & Aggregators",
     "website": "https://g4f.space",
     "has_free": false,
-    "free_note": "No-key reverse proxy to Groq (gpt4free project) — the anonymous free tier is gone; keyless calls return insufficient_credits until you bake proof-of-work credits. A g4f.dev member key is required.",
+    "free_note": "No-key reverse proxy to Groq (gpt4free project) \u2014 the anonymous free tier is gone; keyless calls return insufficient_credits until you bake proof-of-work credits. A g4f.dev member key is required.",
     "color": "#F97316",
-    "auth_hint": "Anonymous use now needs proof-of-work credits baked at g4f.dev/chat — sign up at g4f.dev/members.html for a member key.",
+    "auth_hint": "Anonymous use now needs proof-of-work credits baked at g4f.dev/chat \u2014 sign up at g4f.dev/members.html for a member key.",
     "text_icon": "G4F",
     "format": "openai",
     "base_url": "https://g4f.space/api/groq/v1/chat/completions",
@@ -4349,15 +4349,15 @@
   },
   "g4f-gemini": {
     "id": "g4f-gemini",
-    "name": "g4f.space — Gemini",
+    "name": "g4f.space \u2014 Gemini",
     "alias": "g4fgem",
     "category": "gateways",
     "category_label": "Gateways & Aggregators",
     "website": "https://g4f.space",
     "has_free": false,
-    "free_note": "No-key reverse proxy to Gemini (gpt4free project) — the anonymous free tier is gone; keyless calls return insufficient_credits until you bake proof-of-work credits. A g4f.dev member key is required.",
+    "free_note": "No-key reverse proxy to Gemini (gpt4free project) \u2014 the anonymous free tier is gone; keyless calls return insufficient_credits until you bake proof-of-work credits. A g4f.dev member key is required.",
     "color": "#F97316",
-    "auth_hint": "Anonymous use now needs proof-of-work credits baked at g4f.dev/chat — sign up at g4f.dev/members.html for a member key.",
+    "auth_hint": "Anonymous use now needs proof-of-work credits baked at g4f.dev/chat \u2014 sign up at g4f.dev/members.html for a member key.",
     "text_icon": "G4F",
     "format": "openai",
     "base_url": "https://g4f.space/api/gemini/v1/chat/completions",
@@ -4380,15 +4380,15 @@
   },
   "g4f-pollinations": {
     "id": "g4f-pollinations",
-    "name": "g4f.space — Pollinations",
+    "name": "g4f.space \u2014 Pollinations",
     "alias": "g4fpol",
     "category": "gateways",
     "category_label": "Gateways & Aggregators",
     "website": "https://g4f.space",
     "has_free": false,
-    "free_note": "No-key reverse proxy to Pollinations (gpt4free project) — the anonymous free tier is gone; keyless calls return insufficient_credits until you bake proof-of-work credits. A g4f.dev member key is required.",
+    "free_note": "No-key reverse proxy to Pollinations (gpt4free project) \u2014 the anonymous free tier is gone; keyless calls return insufficient_credits until you bake proof-of-work credits. A g4f.dev member key is required.",
     "color": "#F97316",
-    "auth_hint": "Anonymous use now needs proof-of-work credits baked at g4f.dev/chat — sign up at g4f.dev/members.html for a member key.",
+    "auth_hint": "Anonymous use now needs proof-of-work credits baked at g4f.dev/chat \u2014 sign up at g4f.dev/members.html for a member key.",
     "text_icon": "G4F",
     "format": "openai",
     "base_url": "https://g4f.space/api/pollinations/v1/chat/completions",
@@ -4411,15 +4411,15 @@
   },
   "g4f-ollama": {
     "id": "g4f-ollama",
-    "name": "g4f.space — Ollama",
+    "name": "g4f.space \u2014 Ollama",
     "alias": "g4foll",
     "category": "gateways",
     "category_label": "Gateways & Aggregators",
     "website": "https://g4f.space",
     "has_free": false,
-    "free_note": "No-key hosted Ollama gateway (gpt4free project) — the anonymous free tier is gone; keyless calls return insufficient_credits until you bake proof-of-work credits. A g4f.dev member key is required.",
+    "free_note": "No-key hosted Ollama gateway (gpt4free project) \u2014 the anonymous free tier is gone; keyless calls return insufficient_credits until you bake proof-of-work credits. A g4f.dev member key is required.",
     "color": "#F97316",
-    "auth_hint": "Anonymous use now needs proof-of-work credits baked at g4f.dev/chat — sign up at g4f.dev/members.html for a member key.",
+    "auth_hint": "Anonymous use now needs proof-of-work credits baked at g4f.dev/chat \u2014 sign up at g4f.dev/members.html for a member key.",
     "text_icon": "G4F",
     "format": "openai",
     "base_url": "https://g4f.space/api/ollama/v1/chat/completions",
@@ -4437,15 +4437,15 @@
   },
   "g4f-nvidia": {
     "id": "g4f-nvidia",
-    "name": "g4f.space — NVIDIA",
+    "name": "g4f.space \u2014 NVIDIA",
     "alias": "g4fnv",
     "category": "gateways",
     "category_label": "Gateways & Aggregators",
     "website": "https://g4f.space",
     "has_free": false,
-    "free_note": "No-key reverse proxy to NVIDIA NIM (gpt4free project) — the anonymous free tier is gone; keyless calls return insufficient_credits until you bake proof-of-work credits. A g4f.dev member key is required.",
+    "free_note": "No-key reverse proxy to NVIDIA NIM (gpt4free project) \u2014 the anonymous free tier is gone; keyless calls return insufficient_credits until you bake proof-of-work credits. A g4f.dev member key is required.",
     "color": "#F97316",
-    "auth_hint": "Anonymous use now needs proof-of-work credits baked at g4f.dev/chat — sign up at g4f.dev/members.html for a member key.",
+    "auth_hint": "Anonymous use now needs proof-of-work credits baked at g4f.dev/chat \u2014 sign up at g4f.dev/members.html for a member key.",
     "text_icon": "G4F",
     "format": "openai",
     "base_url": "https://g4f.space/api/nvidia/v1/chat/completions",
@@ -4587,7 +4587,7 @@
     "category_label": "Inference Acceleration",
     "website": "https://publicai.co",
     "has_free": false,
-    "free_note": "Requires an API key — one-time signup credit, then paid",
+    "free_note": "Requires an API key \u2014 one-time signup credit, then paid",
     "color": "#059669",
     "auth_hint": null,
     "text_icon": "PA",
@@ -4643,7 +4643,7 @@
     "category_label": "Inference Acceleration",
     "website": "https://featherless.ai",
     "has_free": true,
-    "free_note": "Free tier available — no credit card required",
+    "free_note": "Free tier available \u2014 no credit card required",
     "color": "#EA580C",
     "auth_hint": null,
     "text_icon": "FL",
@@ -4836,7 +4836,7 @@
     "category_label": "Inference Acceleration",
     "website": "https://huggingface.co",
     "has_free": true,
-    "free_note": "Free Inference API for thousands of models (Whisper, VITS, SDXL…)",
+    "free_note": "Free Inference API for thousands of models (Whisper, VITS, SDXL\u2026)",
     "color": "#FFD21E",
     "auth_hint": null,
     "text_icon": "HF",
@@ -4887,10 +4887,10 @@
     "category_label": "Free & No-Auth",
     "website": "https://amelia.chipotle.com",
     "has_free": true,
-    "free_note": "Free — Chipotle",
+    "free_note": "Free \u2014 Chipotle",
     "color": "#C41230",
     "auth_hint": "No credentials required. Uses Chipotle",
-    "text_icon": "🌯",
+    "text_icon": "\ud83c\udf2f",
     "format": "openai",
     "base_url": "https://amelia.chipotle.com",
     "auth_type": "none",
@@ -4900,7 +4900,7 @@
     "models": [
       {
         "id": "pepper-1",
-        "name": "Pepper (Chipotle AI 🌯)",
+        "name": "Pepper (Chipotle AI \ud83c\udf2f)",
         "context_length": null
       }
     ]
@@ -4984,9 +4984,9 @@
     "category_label": "Web / Session",
     "website": "https://chat.qwen.ai",
     "has_free": true,
-    "free_note": "Free — Qwen models via chat.qwen.ai with login token. No subscription required.",
+    "free_note": "Free \u2014 Qwen models via chat.qwen.ai with login token. No subscription required.",
     "color": "#10B981",
-    "auth_hint": "Open chat.qwen.ai, log in, then open DevTools → Application → Local Storage → ",
+    "auth_hint": "Open chat.qwen.ai, log in, then open DevTools \u2192 Application \u2192 Local Storage \u2192 ",
     "text_icon": "QW",
     "format": "openai",
     "base_url": "https://chat.qwen.ai/api/v2/chat/completions",
@@ -5338,7 +5338,7 @@
     "has_free": false,
     "free_note": null,
     "color": "#1DA1F2",
-    "auth_hint": "Paste the full grok.com cookie line from DevTools → Application → Cookies. Include both `sso` and `sso-rw` (e.g. `sso=...; sso-rw=...`) — Grok",
+    "auth_hint": "Paste the full grok.com cookie line from DevTools \u2192 Application \u2192 Cookies. Include both `sso` and `sso-rw` (e.g. `sso=...; sso-rw=...`) \u2014 Grok",
     "text_icon": "GW",
     "format": "openai",
     "base_url": "https://grok.com/rest/app-chat/conversations/new",
@@ -5479,7 +5479,7 @@
     "category_label": "Inference Acceleration",
     "website": "https://modelscope.cn",
     "has_free": true,
-    "free_note": "Free tier via ModelScope API-Inference — Alibaba account required.",
+    "free_note": "Free tier via ModelScope API-Inference \u2014 Alibaba account required.",
     "color": "#FF6A00",
     "auth_hint": null,
     "text_icon": "MS",
@@ -5634,7 +5634,7 @@
     "has_free": true,
     "free_note": "Free tier gives limited model access. Pro ($8/month) unlocks 50+ models.",
     "color": "#7C3AED",
-    "auth_hint": "Open t3.chat in your browser, log in, then open DevTools → Application → Local Storage → https://t3.chat. ",
+    "auth_hint": "Open t3.chat in your browser, log in, then open DevTools \u2192 Application \u2192 Local Storage \u2192 https://t3.chat. ",
     "text_icon": "T3",
     "format": "openai",
     "base_url": "https://t3.chat/api/chat",
@@ -5929,7 +5929,7 @@
     "category_label": "Regional & Sovereign",
     "website": "https://xinghuo.xfyun.cn",
     "has_free": true,
-    "free_note": "Spark Lite is free (2 QPS rate-limited), but iFlytek ToS §2.4(3) prohibits programmatic extraction and requires Chinese real-name auth — use with caution.",
+    "free_note": "Spark Lite is free (2 QPS rate-limited), but iFlytek ToS \u00a72.4(3) prohibits programmatic extraction and requires Chinese real-name auth \u2014 use with caution.",
     "color": "#0066FF",
     "auth_hint": "Get API key at console.xfyun.cn",
     "text_icon": "IF",
@@ -6428,7 +6428,7 @@
     "has_free": false,
     "free_note": null,
     "color": "#5B21B6",
-    "auth_hint": "Open hailuo.ai, log in, then open DevTools → Application → Local Storage → copy the ",
+    "auth_hint": "Open hailuo.ai, log in, then open DevTools \u2192 Application \u2192 Local Storage \u2192 copy the ",
     "text_icon": "HL",
     "format": "openai",
     "base_url": "https://chat.minimax.io",
@@ -6646,9 +6646,9 @@
     "category_label": "Free & No-Auth",
     "website": "https://uncloseai.com",
     "has_free": true,
-    "free_note": "Free forever — no signup, no credit card. OpenAI-compatible endpoints.",
+    "free_note": "Free forever \u2014 no signup, no credit card. OpenAI-compatible endpoints.",
     "color": "#8B5CF6",
-    "auth_hint": "No auth required. API accepts any non-empty string as key for identification. If older built-in models return 404, use Available Models → Import from /models or Auto-Sync; verified live model: solidrust/Hermes-3-Llama-3.1-8B-AWQ.",
+    "auth_hint": "No auth required. API accepts any non-empty string as key for identification. If older built-in models return 404, use Available Models \u2192 Import from /models or Auto-Sync; verified live model: solidrust/Hermes-3-Llama-3.1-8B-AWQ.",
     "text_icon": "UN",
     "format": "openai",
     "base_url": "https://hermes.ai.unturf.com/v1/chat/completions",
@@ -6659,17 +6659,17 @@
     "models": [
       {
         "id": "adamo1139/Hermes-3-Llama-3.1-8B-FP8-Dynamic",
-        "name": "Hermes 3 Llama 3.1 8B (🆓 Free)",
+        "name": "Hermes 3 Llama 3.1 8B (\ud83c\udd93 Free)",
         "context_length": null
       },
       {
         "id": "qwen3.6:27b",
-        "name": "Qwen3 Coder 27B (🆓 Free)",
+        "name": "Qwen3 Coder 27B (\ud83c\udd93 Free)",
         "context_length": null
       },
       {
         "id": "gemma4:31b",
-        "name": "Gemma 4 31B (🆓 Free)",
+        "name": "Gemma 4 31B (\ud83c\udd93 Free)",
         "context_length": null
       }
     ]
@@ -7130,9 +7130,9 @@
     "category_label": "OAuth & CLI Bridge",
     "website": "https://openference.com",
     "has_free": true,
-    "free_note": "Free plan: 3-day trial with open-source models — no credit card required",
+    "free_note": "Free plan: 3-day trial with open-source models \u2014 no credit card required",
     "color": "#6366F1",
-    "auth_hint": "Sign in with your Openference account to route requests through api.openference.com. An active plan is required for inference — OAuth may authenticate but return 402 without one.",
+    "auth_hint": "Sign in with your Openference account to route requests through api.openference.com. An active plan is required for inference \u2014 OAuth may authenticate but return 402 without one.",
     "text_icon": "OF",
     "format": "openai",
     "base_url": "https://api.openference.com/v1/chat/completions",
@@ -7156,7 +7156,7 @@
     "category_label": "Inference Acceleration",
     "website": "https://openference.com",
     "has_free": true,
-    "free_note": "Free plan: 3-day trial with open-source models — no credit card required",
+    "free_note": "Free plan: 3-day trial with open-source models \u2014 no credit card required",
     "color": "#6366F1",
     "auth_hint": null,
     "text_icon": "OF",
@@ -7248,7 +7248,7 @@
     "has_free": false,
     "free_note": null,
     "color": "#0078D4",
-    "auth_hint": "Paste the access_token from an authenticated copilot.microsoft.com request (DevTools → Network → Authorization), or export a HAR while logged in",
+    "auth_hint": "Paste the access_token from an authenticated copilot.microsoft.com request (DevTools \u2192 Network \u2192 Authorization), or export a HAR while logged in",
     "text_icon": "CP",
     "format": "openai",
     "base_url": "wss://copilot.microsoft.com/c/api/chat?api-version=2",
@@ -7284,7 +7284,7 @@
     "has_free": false,
     "free_note": null,
     "color": "#0078D4",
-    "auth_hint": "Sign in at m365.cloud.microsoft/chat, then open DevTools → Network → filter ",
+    "auth_hint": "Sign in at m365.cloud.microsoft/chat, then open DevTools \u2192 Network \u2192 filter ",
     "text_icon": "M365",
     "format": "openai",
     "base_url": "wss://substrate.office.com/m365Copilot/Chathub",
@@ -7300,17 +7300,17 @@
       },
       {
         "id": "copilot-m365-claude-opus",
-        "name": "Microsoft 365 Copilot — Claude Opus",
+        "name": "Microsoft 365 Copilot \u2014 Claude Opus",
         "context_length": null
       },
       {
         "id": "copilot-m365-gpt-5-6-reasoning",
-        "name": "Microsoft 365 Copilot — GPT 5.6 Reasoning",
+        "name": "Microsoft 365 Copilot \u2014 GPT 5.6 Reasoning",
         "context_length": null
       },
       {
         "id": "copilot-m365-gpt-5-5-chat",
-        "name": "Microsoft 365 Copilot — GPT 5.5 Chat",
+        "name": "Microsoft 365 Copilot \u2014 GPT 5.5 Chat",
         "context_length": null
       }
     ]
@@ -7369,7 +7369,7 @@
     "category_label": "Gateways & Aggregators",
     "website": "https://freemodel.dev",
     "has_free": true,
-    "free_note": "$300 free credits on signup — no credit card required. Access GPT-5.4 and GPT-5.5 (OpenAI",
+    "free_note": "$300 free credits on signup \u2014 no credit card required. Access GPT-5.4 and GPT-5.5 (OpenAI",
     "color": "#8B5CF6",
     "auth_hint": null,
     "text_icon": "FM",
@@ -7410,7 +7410,7 @@
     "category_label": "Gateways & Aggregators",
     "website": "https://opengateway.gitlawb.com",
     "has_free": false,
-    "free_note": "Free Nemotron promo ended 2026-06 — the GMI Cloud route is now pay-as-you-go credit only.",
+    "free_note": "Free Nemotron promo ended 2026-06 \u2014 the GMI Cloud route is now pay-as-you-go credit only.",
     "color": "#10B981",
     "auth_hint": null,
     "text_icon": "GMI",
@@ -7635,7 +7635,7 @@
     "category_label": "Gateways & Aggregators",
     "website": "https://opengateway.gitlawb.com",
     "has_free": false,
-    "free_note": "Free MiMo (xiaomi/mimo-v2.5) revoked 2026-05 — Opengateway is now a pay-as-you-go credit gateway; no recurring free model.",
+    "free_note": "Free MiMo (xiaomi/mimo-v2.5) revoked 2026-05 \u2014 Opengateway is now a pay-as-you-go credit gateway; no recurring free model.",
     "color": "#10B981",
     "auth_hint": null,
     "text_icon": "GLB",
@@ -7880,7 +7880,7 @@
     "has_free": true,
     "free_note": "Crowdsourced inference from volunteer GPUs. Throughput is a shared queue, not a quota: there is no RPM/RPD cap, but waits grow when the network is busy.",
     "color": "#8B5CF6",
-    "auth_hint": "No API key required — uses AI Horde",
+    "auth_hint": "No API key required \u2014 uses AI Horde",
     "text_icon": "AH",
     "format": "openai",
     "base_url": "https://oai.aihorde.net/v1/chat/completions",
@@ -8052,7 +8052,7 @@
     "category_label": "Regional & Sovereign",
     "website": "https://longcat.chat/platform/docs",
     "has_free": true,
-    "free_note": "Free: one-time 10M-token grant after account signup + KYC verification (LongCat-2.0). One-time only — not a recurring daily/monthly allowance.",
+    "free_note": "Free: one-time 10M-token grant after account signup + KYC verification (LongCat-2.0). One-time only \u2014 not a recurring daily/monthly allowance.",
     "color": "#FF6B9D",
     "auth_hint": null,
     "text_icon": "LC",
@@ -8065,7 +8065,7 @@
     "models": [
       {
         "id": "LongCat-2.0",
-        "name": "LongCat 2.0 (10M tok free 🆓)",
+        "name": "LongCat 2.0 (10M tok free \ud83c\udd93)",
         "context_length": 1048576
       }
     ]
@@ -8078,9 +8078,9 @@
     "category_label": "Free & No-Auth",
     "website": "https://duckduckgo.com/duckchat",
     "has_free": true,
-    "free_note": "Free — anonymous access to multiple AI models via DuckDuckGo.",
+    "free_note": "Free \u2014 anonymous access to multiple AI models via DuckDuckGo.",
     "color": "#DE5833",
-    "auth_hint": "No credentials required — DuckDuckGo AI Chat is anonymous and free.",
+    "auth_hint": "No credentials required \u2014 DuckDuckGo AI Chat is anonymous and free.",
     "text_icon": "DDG",
     "format": "openai",
     "base_url": "https://duckduckgo.com/duckchat/v1/chat",
@@ -8129,9 +8129,9 @@
     "category_label": "Free & No-Auth",
     "website": "https://felo.ai",
     "has_free": true,
-    "free_note": "Free — anonymous access to Felo",
+    "free_note": "Free \u2014 anonymous access to Felo",
     "color": "#5B7FFF",
-    "auth_hint": "No credentials required — Felo is a free, no-signup chat/search aggregator.",
+    "auth_hint": "No credentials required \u2014 Felo is a free, no-signup chat/search aggregator.",
     "text_icon": "FL",
     "format": "openai",
     "base_url": "https://felo.ai/api-proxy/main/search/threads",
@@ -9507,7 +9507,7 @@
     "has_free": false,
     "free_note": null,
     "color": "#101010",
-    "auth_hint": "Sign in with your Zed account (native-app sign-in). OmniRoute generates a one-time RSA keypair and opens zed.dev to authorize it — on a remote/headless install, copy the resulting 127.0.0.1 callback URL from your browser",
+    "auth_hint": "Sign in with your Zed account (native-app sign-in). OmniRoute generates a one-time RSA keypair and opens zed.dev to authorize it \u2014 on a remote/headless install, copy the resulting 127.0.0.1 callback URL from your browser",
     "text_icon": "ZH",
     "format": "openai",
     "base_url": "https://cloud.zed.dev/completions",
@@ -9561,7 +9561,7 @@
     "category_label": "Enterprise Cloud",
     "website": "https://www.scaleway.com/en/docs/ai-data/generative-apis/",
     "has_free": true,
-    "free_note": "1M free tokens for new accounts — EU/GDPR compliant (Paris), Qwen3 235B & Llama 70B",
+    "free_note": "1M free tokens for new accounts \u2014 EU/GDPR compliant (Paris), Qwen3 235B & Llama 70B",
     "color": "#4F0599",
     "auth_hint": null,
     "text_icon": "SCW",
@@ -9574,32 +9574,32 @@
     "models": [
       {
         "id": "qwen3-235b-a22b-instruct-2507",
-        "name": "Qwen3 235B A22B (1M free tok 🆓)",
+        "name": "Qwen3 235B A22B (1M free tok \ud83c\udd93)",
         "context_length": null
       },
       {
         "id": "llama-3.1-70b-instruct",
-        "name": "Llama 3.1 70B (🆓 EU)",
+        "name": "Llama 3.1 70B (\ud83c\udd93 EU)",
         "context_length": null
       },
       {
         "id": "llama-3.1-8b-instruct",
-        "name": "Llama 3.1 8B (🆓 EU)",
+        "name": "Llama 3.1 8B (\ud83c\udd93 EU)",
         "context_length": null
       },
       {
         "id": "mistral-small-3.2-24b-instruct-2506",
-        "name": "Mistral Small 3.2 (🆓 EU)",
+        "name": "Mistral Small 3.2 (\ud83c\udd93 EU)",
         "context_length": null
       },
       {
         "id": "deepseek-v3-0324",
-        "name": "DeepSeek V3 (🆓 EU)",
+        "name": "DeepSeek V3 (\ud83c\udd93 EU)",
         "context_length": null
       },
       {
         "id": "gpt-oss-120b",
-        "name": "GPT-OSS 120B (🆓 EU)",
+        "name": "GPT-OSS 120B (\ud83c\udd93 EU)",
         "context_length": null
       }
     ]
@@ -9712,9 +9712,9 @@
     "category_label": "Web / Session",
     "website": "https://huggingface.co/chat",
     "has_free": true,
-    "free_note": "Free LLM chat — no subscription required. Rate limits apply.",
+    "free_note": "Free LLM chat \u2014 no subscription required. Rate limits apply.",
     "color": "#FFD21E",
-    "auth_hint": "Paste the full Cookie header from huggingface.co/chat (DevTools → Network → /chat/conversation → Request Headers → Cookie). It should include hf-chat and may also include token / aws-waf-token.",
+    "auth_hint": "Paste the full Cookie header from huggingface.co/chat (DevTools \u2192 Network \u2192 /chat/conversation \u2192 Request Headers \u2192 Cookie). It should include hf-chat and may also include token / aws-waf-token.",
     "text_icon": "HC",
     "format": "openai",
     "base_url": "https://huggingface.co/chat/conversation",
@@ -9853,9 +9853,9 @@
     "category_label": "Web / Session",
     "website": "https://yuanbao.tencent.com",
     "has_free": true,
-    "free_note": "Free consumer web session — DeepSeek V3/R1 and Hunyuan / Hunyuan-T1, optional web search. No subscription required. Rate limits apply.",
+    "free_note": "Free consumer web session \u2014 DeepSeek V3/R1 and Hunyuan / Hunyuan-T1, optional web search. No subscription required. Rate limits apply.",
     "color": "#0052D9",
-    "auth_hint": "Log in to yuanbao.tencent.com, then paste the full Cookie header (DevTools → Network → any /api request → Request Headers → Cookie). It must contain hy_user and hy_token.",
+    "auth_hint": "Log in to yuanbao.tencent.com, then paste the full Cookie header (DevTools \u2192 Network \u2192 any /api request \u2192 Request Headers \u2192 Cookie). It must contain hy_user and hy_token.",
     "text_icon": "YB",
     "format": "openai",
     "base_url": "https://yuanbao.tencent.com/api/chat",
@@ -9914,7 +9914,7 @@
     "category_label": "Web / Session",
     "website": "https://aistudio.tencent.ai",
     "has_free": true,
-    "free_note": "Free web session on Tencent AI Studio (aistudio.tencent.ai) — Direct chat with Hunyuan models (hy3-g, HunyuanDefault, Hunyuan3D). Cookie authentication.",
+    "free_note": "Free web session on Tencent AI Studio (aistudio.tencent.ai) \u2014 Direct chat with Hunyuan models (hy3-g, HunyuanDefault, Hunyuan3D). Cookie authentication.",
     "color": "#0052D9",
     "auth_hint": "Log in to aistudio.tencent.ai, open DevTools -> Network, copy any request Cookie header containing session tokens.",
     "text_icon": "TAS",
@@ -10053,7 +10053,7 @@
     "category_label": "Enterprise Cloud",
     "website": "https://developers.cloudflare.com/workers-ai",
     "has_free": true,
-    "free_note": "Free 10K Neurons/day: ~150 LLM responses or 500s Whisper audio — edge inference globally",
+    "free_note": "Free 10K Neurons/day: ~150 LLM responses or 500s Whisper audio \u2014 edge inference globally",
     "color": "#F48120",
     "auth_hint": "Requires API Token AND Account ID (found at dash.cloudflare.com)",
     "text_icon": "CF",
@@ -10066,47 +10066,47 @@
     "models": [
       {
         "id": "@cf/mistral/mistral-7b-instruct-v0.2-lora",
-        "name": "Mistral 7B (🆓)",
+        "name": "Mistral 7B (\ud83c\udd93)",
         "context_length": null
       },
       {
         "id": "@cf/qwen/qwen2.5-coder-32b-instruct",
-        "name": "Qwen 2.5 Coder 32B (🆓)",
+        "name": "Qwen 2.5 Coder 32B (\ud83c\udd93)",
         "context_length": null
       },
       {
         "id": "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b",
-        "name": "DeepSeek R1 Distill 32B (🆓)",
+        "name": "DeepSeek R1 Distill 32B (\ud83c\udd93)",
         "context_length": null
       },
       {
         "id": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-        "name": "Llama 3.3 70B (FP8 Fast 🆓 ~150 resp/day)",
+        "name": "Llama 3.3 70B (FP8 Fast \ud83c\udd93 ~150 resp/day)",
         "context_length": null
       },
       {
         "id": "@cf/meta/llama-3.2-3b-instruct",
-        "name": "Llama 3.2 3B (🆓)",
+        "name": "Llama 3.2 3B (\ud83c\udd93)",
         "context_length": null
       },
       {
         "id": "@cf/qwen/qwq-32b",
-        "name": "QwQ 32B (🆓)",
+        "name": "QwQ 32B (\ud83c\udd93)",
         "context_length": null
       },
       {
         "id": "@cf/zai-org/glm-4.7-flash",
-        "name": "GLM 4.7 Flash (🆓)",
+        "name": "GLM 4.7 Flash (\ud83c\udd93)",
         "context_length": 131072
       },
       {
         "id": "@cf/moonshotai/kimi-k2.6",
-        "name": "Kimi K2.6 (🆓)",
+        "name": "Kimi K2.6 (\ud83c\udd93)",
         "context_length": 262144
       },
       {
         "id": "@cf/google/gemma-4-26b-a4b-it",
-        "name": "Gemma 4 26B (🆓)",
+        "name": "Gemma 4 26B (\ud83c\udd93)",
         "context_length": 262144
       }
     ]
@@ -10119,7 +10119,7 @@
     "category_label": "Frontier Labs",
     "website": "https://portal.nousresearch.com/help",
     "has_free": true,
-    "free_note": "Free tier: 50 RPM, 500,000 TPM — no credit card",
+    "free_note": "Free tier: 50 RPM, 500,000 TPM \u2014 no credit card",
     "color": "#2563EB",
     "auth_hint": "Use your Nous Portal API key. OmniRoute targets the official OpenAI-compatible inference endpoint at https://inference-api.nousresearch.com/v1.",
     "text_icon": "NO",
@@ -11421,7 +11421,7 @@
     "category_label": "Free & No-Auth",
     "website": "https://augmentcode.com",
     "has_free": false,
-    "free_note": "Local passthrough — runs the Augment CLI (`auggie`) on this machine. Auth is handled by `auggie login`, not OmniRoute.",
+    "free_note": "Local passthrough \u2014 runs the Augment CLI (`auggie`) on this machine. Auth is handled by `auggie login`, not OmniRoute.",
     "color": "#7C3AED",
     "auth_hint": "No API key stored by OmniRoute. Install the Auggie CLI and run `auggie login` on this machine, then OmniRoute spawns it locally for each request.",
     "text_icon": "AU",
@@ -11582,7 +11582,7 @@
     "category_label": "Gateways & Aggregators",
     "website": "https://chutes.ai",
     "has_free": false,
-    "free_note": "No free tier as of 2026 — Chutes moved to pay-as-you-go (free Early Access ended 2026-03).",
+    "free_note": "No free tier as of 2026 \u2014 Chutes moved to pay-as-you-go (free Early Access ended 2026-03).",
     "color": "#06B6D4",
     "auth_hint": "Bearer API key for the Chutes OpenAI-compatible gateway.",
     "text_icon": "CH",
@@ -11783,7 +11783,7 @@
     "category_label": "Regional & Sovereign",
     "website": "https://docs.sarvam.ai",
     "has_free": true,
-    "free_note": "₹1,000 in free signup credits — never expire",
+    "free_note": "\u20b91,000 in free signup credits \u2014 never expire",
     "color": "#0EA5E9",
     "auth_hint": null,
     "text_icon": "SV",
@@ -12508,9 +12508,9 @@
     "category_label": "Free & No-Auth",
     "website": "https://opencode.ai",
     "has_free": true,
-    "free_note": "No API key required — public OpenCode endpoint with Kimi, GLM, Qwen, MiMo, MiniMax models.",
+    "free_note": "No API key required \u2014 public OpenCode endpoint with Kimi, GLM, Qwen, MiMo, MiniMax models.",
     "color": "#E87040",
-    "auth_hint": "No API key required — uses OpenCode",
+    "auth_hint": "No API key required \u2014 uses OpenCode",
     "text_icon": "OC",
     "format": "openai",
     "base_url": "https://opencode.ai/zen/v1",
@@ -12569,7 +12569,7 @@
     "category_label": "Gateways & Aggregators",
     "website": "https://inference.dahl.global",
     "has_free": true,
-    "free_note": "Free — MiniMax M2.7, Kimi K2.6. Click ",
+    "free_note": "Free \u2014 MiniMax M2.7, Kimi K2.6. Click ",
     "color": "#6B7280",
     "auth_hint": "Click ",
     "text_icon": "DA",
@@ -12890,7 +12890,7 @@
     "category_label": "Gateways & Aggregators",
     "website": "https://www.bluesminds.com",
     "has_free": true,
-    "free_note": "Free daily pi credits — supports 200+ models including GPT-4o, GPT-4.1, Claude Sonnet 4.5, Gemini 2.0 Flash, DeepSeek V4, Qwen, Kimi K2",
+    "free_note": "Free daily pi credits \u2014 supports 200+ models including GPT-4o, GPT-4.1, Claude Sonnet 4.5, Gemini 2.0 Flash, DeepSeek V4, Qwen, Kimi K2",
     "color": "#3B82F6",
     "auth_hint": null,
     "text_icon": "BM",
@@ -13021,7 +13021,7 @@
     "category_label": "Free & No-Auth",
     "website": "https://theoldllm.vercel.app",
     "has_free": true,
-    "free_note": "Free — GPT-5.4, Claude 4.6 Opus/Sonnet/Haiku, + more. No API key — tokens auto-generated via browser.",
+    "free_note": "Free \u2014 GPT-5.4, Claude 4.6 Opus/Sonnet/Haiku, + more. No API key \u2014 tokens auto-generated via browser.",
     "color": "#8B5CF6",
     "auth_hint": "No credentials required. The executor auto-generates access tokens via an embedded Playwright browser instance.",
     "text_icon": "TL",
@@ -13034,132 +13034,132 @@
     "models": [
       {
         "id": "GPT_5_4",
-        "name": "GPT-5.4 (The Old LLM 🆓)",
+        "name": "GPT-5.4 (The Old LLM \ud83c\udd93)",
         "context_length": 400000
       },
       {
         "id": "GPT_5_3",
-        "name": "GPT-5.3 (The Old LLM 🆓)",
+        "name": "GPT-5.3 (The Old LLM \ud83c\udd93)",
         "context_length": 400000
       },
       {
         "id": "GPT_5_2",
-        "name": "GPT-5.2 (The Old LLM 🆓)",
+        "name": "GPT-5.2 (The Old LLM \ud83c\udd93)",
         "context_length": 400000
       },
       {
         "id": "GPT_5_1",
-        "name": "GPT-5.1 (The Old LLM 🆓)",
+        "name": "GPT-5.1 (The Old LLM \ud83c\udd93)",
         "context_length": 400000
       },
       {
         "id": "GPT_5",
-        "name": "GPT-5 (The Old LLM 🆓)",
+        "name": "GPT-5 (The Old LLM \ud83c\udd93)",
         "context_length": 400000
       },
       {
         "id": "GPT_o4_mini",
-        "name": "o4-mini (The Old LLM 🆓)",
+        "name": "o4-mini (The Old LLM \ud83c\udd93)",
         "context_length": null
       },
       {
         "id": "GPT_o3_mini",
-        "name": "o3-mini (The Old LLM 🆓)",
+        "name": "o3-mini (The Old LLM \ud83c\udd93)",
         "context_length": null
       },
       {
         "id": "gemini_3_pro",
-        "name": "Gemini 3 Pro (The Old LLM 🆓)",
+        "name": "Gemini 3 Pro (The Old LLM \ud83c\udd93)",
         "context_length": 1000000
       },
       {
         "id": "gemini_2_5_pro",
-        "name": "Gemini 2.5 Pro (The Old LLM 🆓)",
+        "name": "Gemini 2.5 Pro (The Old LLM \ud83c\udd93)",
         "context_length": 1000000
       },
       {
         "id": "gemini_2_0_flash",
-        "name": "Gemini 2.0 Flash (The Old LLM 🆓)",
+        "name": "Gemini 2.0 Flash (The Old LLM \ud83c\udd93)",
         "context_length": 1000000
       },
       {
         "id": "gemini_1_5_flash",
-        "name": "Gemini 1.5 Flash (The Old LLM 🆓)",
+        "name": "Gemini 1.5 Flash (The Old LLM \ud83c\udd93)",
         "context_length": 1000000
       },
       {
         "id": "CLAUDE_4_6_OPUS",
-        "name": "Claude 4.6 Opus (The Old LLM 🆓)",
+        "name": "Claude 4.6 Opus (The Old LLM \ud83c\udd93)",
         "context_length": 200000
       },
       {
         "id": "CLAUDE_4_6_SONNET",
-        "name": "Claude 4.6 Sonnet (The Old LLM 🆓)",
+        "name": "Claude 4.6 Sonnet (The Old LLM \ud83c\udd93)",
         "context_length": 200000
       },
       {
         "id": "CLAUDE_4_5_HAIKU",
-        "name": "Claude 4.5 Haiku (The Old LLM 🆓)",
+        "name": "Claude 4.5 Haiku (The Old LLM \ud83c\udd93)",
         "context_length": 200000
       },
       {
         "id": "openrouter_gpt_4_o",
-        "name": "GPT-4o (The Old LLM 🆓)",
+        "name": "GPT-4o (The Old LLM \ud83c\udd93)",
         "context_length": null
       },
       {
         "id": "openrouter_gpt_4_o_mini",
-        "name": "GPT-4o mini (The Old LLM 🆓)",
+        "name": "GPT-4o mini (The Old LLM \ud83c\udd93)",
         "context_length": null
       },
       {
         "id": "openrouter_grok_4",
-        "name": "Grok 4 (The Old LLM 🆓)",
+        "name": "Grok 4 (The Old LLM \ud83c\udd93)",
         "context_length": null
       },
       {
         "id": "together_deepseek_v3",
-        "name": "DeepSeek V3 (The Old LLM 🆓)",
+        "name": "DeepSeek V3 (The Old LLM \ud83c\udd93)",
         "context_length": null
       },
       {
         "id": "openrouter_deepseek_r1",
-        "name": "DeepSeek R1 (The Old LLM 🆓)",
+        "name": "DeepSeek R1 (The Old LLM \ud83c\udd93)",
         "context_length": null
       },
       {
         "id": "sonar-pro",
-        "name": "Sonar Pro (The Old LLM 🆓)",
+        "name": "Sonar Pro (The Old LLM \ud83c\udd93)",
         "context_length": null
       },
       {
         "id": "GPT_4o",
-        "name": "GPT-4o (The Old LLM 🆓)",
+        "name": "GPT-4o (The Old LLM \ud83c\udd93)",
         "context_length": null
       },
       {
         "id": "claude_opus_4",
-        "name": "Claude Opus 4 (The Old LLM 🆓)",
+        "name": "Claude Opus 4 (The Old LLM \ud83c\udd93)",
         "context_length": 200000
       },
       {
         "id": "claude_sonnet_4",
-        "name": "Claude Sonnet 4 (The Old LLM 🆓)",
+        "name": "Claude Sonnet 4 (The Old LLM \ud83c\udd93)",
         "context_length": 200000
       },
       {
         "id": "claude_haiku_3_5",
-        "name": "Claude Haiku 3.5 (The Old LLM 🆓)",
+        "name": "Claude Haiku 3.5 (The Old LLM \ud83c\udd93)",
         "context_length": 200000
       },
       {
         "id": "deepseek_v4",
-        "name": "DeepSeek V4 (The Old LLM 🆓)",
+        "name": "DeepSeek V4 (The Old LLM \ud83c\udd93)",
         "context_length": 200000
       },
       {
         "id": "gemini_3_flash",
-        "name": "Gemini 3 Flash (The Old LLM 🆓)",
+        "name": "Gemini 3 Flash (The Old LLM \ud83c\udd93)",
         "context_length": 1000000
       }
     ]
@@ -13449,7 +13449,7 @@
     "category_label": "Free & No-Auth",
     "website": "https://veoaifree.com",
     "has_free": true,
-    "free_note": "Free video generation — VEO 3.1, Seedance. 6 requests/hour.",
+    "free_note": "Free video generation \u2014 VEO 3.1, Seedance. 6 requests/hour.",
     "color": "#8B5CF6",
     "auth_hint": "No auth required. Rate limited to 6 requests/hour per IP.",
     "text_icon": "VF",
@@ -13590,7 +13590,7 @@
     "category_label": "Gateways & Aggregators",
     "website": "https://openadapter.dev",
     "has_free": true,
-    "free_note": "Free tier with a generous quota and no credit card — 15+ open-source models with daily quota. Get your API key at https://dashboard.openadapter.in.",
+    "free_note": "Free tier with a generous quota and no credit card \u2014 15+ open-source models with daily quota. Get your API key at https://dashboard.openadapter.in.",
     "color": "#10B981",
     "auth_hint": "Use your OpenAdapter API key in Authorization: Bearer sk-cv-<key>. Fully OpenAI-compatible. API base URL: https://api.openadapter.in/v1.",
     "text_icon": "OD",
@@ -13618,7 +13618,7 @@
     "has_free": false,
     "free_note": null,
     "color": "#0EA5E9",
-    "auth_hint": "Use your dit.ai API key in Authorization: Bearer <key>. Fully OpenAI-compatible — a drop-in replacement, just change the base URL to https://api.dit.ai/v1.",
+    "auth_hint": "Use your dit.ai API key in Authorization: Bearer <key>. Fully OpenAI-compatible \u2014 a drop-in replacement, just change the base URL to https://api.dit.ai/v1.",
     "text_icon": "DT",
     "format": "openai",
     "base_url": "https://api.dit.ai/v1/chat/completions",
@@ -13939,7 +13939,7 @@
     "category_label": "Web / Session",
     "website": "https://zenmux.ai",
     "has_free": true,
-    "free_note": "Free tier (5 Flows/5h, 38.64 Flows/week) — DeepSeek V3.2, GLM 4.7 Flash Free and more. No subscription required.",
+    "free_note": "Free tier (5 Flows/5h, 38.64 Flows/week) \u2014 DeepSeek V3.2, GLM 4.7 Flash Free and more. No subscription required.",
     "color": "#667eea",
     "auth_hint": "Login at zenmux.ai, then export all cookies using EditThisCookie or Cookie-Editor and paste the full Cookie header string here. Refresh every ~30 days.",
     "text_icon": "ZF",
@@ -14017,7 +14017,7 @@
     "has_free": true,
     "free_note": "Free tier has access to GPT 5.4, Gemini 3.5, and Grok 4.20 models. No login required. Subscription grants 300 requests/day for advanced models.",
     "color": "#ED8936",
-    "auth_hint": "Go to site.tinycms.xyz, open DevTools → Application → Local Storage, copy the value of ",
+    "auth_hint": "Go to site.tinycms.xyz, open DevTools \u2192 Application \u2192 Local Storage, copy the value of ",
     "text_icon": "TC",
     "format": "openai",
     "base_url": "https://gov.freegpt.win/api/openai/oneapi/v1/chat/completions",
@@ -14313,7 +14313,7 @@
     "category_label": "Regional & Sovereign",
     "website": "https://sea-lion.ai",
     "has_free": true,
-    "free_note": "Permanently free at 10 RPM — AI Singapore",
+    "free_note": "Permanently free at 10 RPM \u2014 AI Singapore",
     "color": "#0D9488",
     "auth_hint": "Sign in at sea-lion.ai with Google (no card, no region wall), create an API key, then paste it here.",
     "text_icon": "SL",
@@ -14462,7 +14462,7 @@
     "has_free": false,
     "free_note": null,
     "color": "#5B21B6",
-    "auth_hint": "Paste the Bearer JWT from prompt.ql.app DevTools → Network → graphql → Authorization (token only). Optional projectId + session Cookie for refresh.",
+    "auth_hint": "Paste the Bearer JWT from prompt.ql.app DevTools \u2192 Network \u2192 graphql \u2192 Authorization (token only). Optional projectId + session Cookie for refresh.",
     "text_icon": "PQL",
     "format": "openai",
     "base_url": "https://data.prompt.ql.app/promptql/playground-v2-hge/v1/graphql",
@@ -14553,7 +14553,7 @@
     "has_free": false,
     "free_note": null,
     "color": "#6C5CE7",
-    "auth_hint": "Paste the full Cookie header from hyperagent.com (DevTools → Network → any request → Request Headers → Cookie). Session cookies power chat + billing usage.",
+    "auth_hint": "Paste the full Cookie header from hyperagent.com (DevTools \u2192 Network \u2192 any request \u2192 Request Headers \u2192 Cookie). Session cookies power chat + billing usage.",
     "text_icon": "HA",
     "format": "openai",
     "base_url": "https://hyperagent.com/api/threads",
@@ -14644,7 +14644,7 @@
     "has_free": true,
     "free_note": "Free models include Nemotron 3 Ultra (free) and Llama 3.3 70B Instruct (Free). Paid models require credits. Google/GitHub/Discord signup.",
     "color": "#7C3AED",
-    "auth_hint": "Get API key at naga.ac — Google/GitHub/Discord signup available.",
+    "auth_hint": "Get API key at naga.ac \u2014 Google/GitHub/Discord signup available.",
     "text_icon": "NA",
     "format": "openai",
     "base_url": "https://api.naga.ac/v1/chat/completions",
@@ -15290,7 +15290,7 @@
     "category_label": "Gateways & Aggregators",
     "website": "https://logfare.ai",
     "has_free": true,
-    "free_note": "Free OpenAI-compatible inference — no rate limits, no card. Logfare logs every request (prompts, completions, metadata) for internal research; opt out at /consent. Read https://logfare.ai/tos and https://logfare.ai/privacy before use.",
+    "free_note": "Free OpenAI-compatible inference \u2014 no rate limits, no card. Logfare logs every request (prompts, completions, metadata) for internal research; opt out at /consent. Read https://logfare.ai/tos and https://logfare.ai/privacy before use.",
     "color": "#22C55E",
     "auth_hint": "Create a free account at https://logfare.ai/register (username/password, no email verification) to get an instant API key, then paste it here as a Bearer token.",
     "text_icon": "LF",
@@ -15301,5 +15301,278 @@
     "auth_prefix": null,
     "headers": {},
     "models": []
+  },
+  "experiential": {
+    "id": "experiential",
+    "name": "Experiential",
+    "alias": "experientiallabs",
+    "category": "gateways",
+    "category_label": "Gateways & Aggregators",
+    "website": "https://platform.experientiallabs.ai",
+    "has_free": true,
+    "free_note": "Universal AI gateway with 760+ models and free daily promotion tiers (Qwen 3.8, DeepSeek V4 Flash, GPT-5.6 Luna, Fable 5.1)",
+    "color": "#6366F1",
+    "auth_hint": "Use your Experiential Labs API key (starts with xpl_). Base URL: https://api.experientiallabs.ai/v1",
+    "text_icon": "XP",
+    "format": "openai",
+    "base_url": "https://api.experientiallabs.ai/v1/chat/completions",
+    "auth_type": "apikey",
+    "auth_header": "bearer",
+    "auth_prefix": null,
+    "headers": {
+      "HTTP-Referer": "https://keyking.ledgion.in",
+      "X-Title": "KeyKing"
+    },
+    "models": [
+      {
+        "id": "claude-fable-5.1",
+        "name": "Claude Fable 5.1 (Free Daily Tier)",
+        "context_length": 1000000
+      },
+      {
+        "id": "claude-fable-5",
+        "name": "Claude Fable 5",
+        "context_length": 1000000
+      },
+      {
+        "id": "claude-opus-5",
+        "name": "Claude Opus 5",
+        "context_length": 1000000
+      },
+      {
+        "id": "claude-sonnet-5",
+        "name": "Claude Sonnet 5",
+        "context_length": 1000000
+      },
+      {
+        "id": "gpt-5.6-luna",
+        "name": "GPT-5.6 Luna (Free Daily Tier)",
+        "context_length": 1050000
+      },
+      {
+        "id": "gpt-5.6-sol",
+        "name": "GPT-5.6 Sol",
+        "context_length": 1050000
+      },
+      {
+        "id": "deepseek-v4-flash",
+        "name": "DeepSeek V4 Flash (Free Daily Tier)",
+        "context_length": 1048576
+      },
+      {
+        "id": "qwen3.8-27b",
+        "name": "Qwen3.8 27B (Free Daily Tier)",
+        "context_length": 1000000
+      },
+      {
+        "id": "gemini-3.7-flash",
+        "name": "Gemini 3.7 Flash",
+        "context_length": 1048576
+      },
+      {
+        "id": "glm-5.3",
+        "name": "GLM 5.3",
+        "context_length": 1048576
+      },
+      {
+        "id": "kimi-k3",
+        "name": "Kimi K3",
+        "context_length": 1048576
+      },
+      {
+        "id": "gpt-6-astra",
+        "name": "GPT-6 Astra (Free Daily Tier)",
+        "context_length": 1000000
+      },
+      {
+        "id": "aion-3.0",
+        "name": "Aion 3.0",
+        "context_length": 131072
+      },
+      {
+        "id": "antigravity-preview-05-2026",
+        "name": "Antigravity Agent Preview",
+        "context_length": 131072
+      }
+    ]
+  },
+  "codecraft": {
+    "id": "codecraft",
+    "name": "CodeCraft",
+    "alias": "codecraftapi",
+    "category": "gateways",
+    "category_label": "Gateways & Aggregators",
+    "website": "https://codecraftapi.com",
+    "has_free": true,
+    "free_note": "1M free tokens/month on signup with access to all 31 models (Claude Opus/Sonnet 5, GPT-5.6 Luna/Sol, DeepSeek V4 Pro, Gemini 3.7 Flash, Kimi K3)",
+    "color": "#0D9488",
+    "auth_hint": "Use your CodeCraft API key (starts with cc_). Base URL: https://codecraftapi.com/v1",
+    "text_icon": "CC",
+    "format": "openai",
+    "base_url": "https://codecraftapi.com/v1/chat/completions",
+    "auth_type": "apikey",
+    "auth_header": "bearer",
+    "auth_prefix": null,
+    "headers": {
+      "HTTP-Referer": "https://keyking.ledgion.in",
+      "X-Title": "KeyKing"
+    },
+    "models": [
+      {
+        "id": "gemma-2-2b",
+        "name": "Gemma 2 2B",
+        "context_length": 8192
+      },
+      {
+        "id": "deepseek-v4-flash-0731",
+        "name": "DeepSeek-V4-Flash-0731",
+        "context_length": 1048576
+      },
+      {
+        "id": "gpt-5.6-luna",
+        "name": "GPT-5.6 Luna",
+        "context_length": 1050000
+      },
+      {
+        "id": "deepseek-v4-pro-0813",
+        "name": "DeepSeek-V4-Pro-0813",
+        "context_length": 1048576
+      },
+      {
+        "id": "qwen3.8-27b",
+        "name": "Qwen3.8-27B",
+        "context_length": 262144
+      },
+      {
+        "id": "seed-2.1-turbo",
+        "name": "Seed 2.1 Turbo",
+        "context_length": 262144
+      },
+      {
+        "id": "seed-2.1-pro",
+        "name": "Seed 2.1 Pro",
+        "context_length": 262144
+      },
+      {
+        "id": "kimi-k2.6",
+        "name": "Kimi K2.6",
+        "context_length": 1000000
+      },
+      {
+        "id": "gemini-3.7-flash",
+        "name": "Gemini 3.7 Flash",
+        "context_length": 1048576
+      },
+      {
+        "id": "glm-5.3",
+        "name": "GLM-5.3",
+        "context_length": 1000000
+      },
+      {
+        "id": "glm-5.2",
+        "name": "GLM-5.2",
+        "context_length": 1000000
+      },
+      {
+        "id": "qwen3.8-max",
+        "name": "Qwen3.8 Max",
+        "context_length": 1000000
+      },
+      {
+        "id": "qwen3.7-max",
+        "name": "Qwen3.7 Max",
+        "context_length": 1000000
+      },
+      {
+        "id": "muse-spark-1.1",
+        "name": "Muse Spark 1.1",
+        "context_length": 1000000
+      },
+      {
+        "id": "deepseek-v4-pro-max",
+        "name": "DeepSeek-V4-Pro-Max",
+        "context_length": 1048576
+      },
+      {
+        "id": "gemini-3.6-flash",
+        "name": "Gemini 3.6 Flash",
+        "context_length": 1048576
+      },
+      {
+        "id": "grok-4.5",
+        "name": "Grok 4.5",
+        "context_length": 500000
+      },
+      {
+        "id": "grok-4.6",
+        "name": "Grok 4.6",
+        "context_length": 500000
+      },
+      {
+        "id": "claude-sonnet-5",
+        "name": "Claude Sonnet 5",
+        "context_length": 1000000
+      },
+      {
+        "id": "gpt-5.6-terra",
+        "name": "GPT-5.6 Terra",
+        "context_length": 1050000
+      },
+      {
+        "id": "gemini-3.1-pro",
+        "name": "Gemini 3.1 Pro",
+        "context_length": 1048576
+      },
+      {
+        "id": "kimi-k3",
+        "name": "Kimi K3",
+        "context_length": 1000000
+      },
+      {
+        "id": "claude-opus-5",
+        "name": "Claude Opus 5",
+        "context_length": 1000000
+      },
+      {
+        "id": "claude-mythos-preview",
+        "name": "Claude Mythos Preview",
+        "context_length": 1000000
+      },
+      {
+        "id": "claude-opus-4.8",
+        "name": "Claude Opus 4.8",
+        "context_length": 1000000
+      },
+      {
+        "id": "claude-opus-4.6",
+        "name": "Claude Opus 4.6",
+        "context_length": 1000000
+      },
+      {
+        "id": "claude-opus-4.7",
+        "name": "Claude Opus 4.7",
+        "context_length": 1000000
+      },
+      {
+        "id": "gpt-5.6-sol",
+        "name": "GPT-5.6 Sol",
+        "context_length": 1050000
+      },
+      {
+        "id": "gpt-5.5",
+        "name": "GPT-5.5",
+        "context_length": 1050000
+      },
+      {
+        "id": "gpt-5.5-pro",
+        "name": "GPT-5.5 Pro",
+        "context_length": 1050000
+      },
+      {
+        "id": "claude-fable-5",
+        "name": "Claude Fable 5",
+        "context_length": 1000000
+      }
+    ]
   }
 }

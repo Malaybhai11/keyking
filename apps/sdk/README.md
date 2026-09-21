@@ -9,11 +9,16 @@ Use your encrypted KeyKing vault directly in serverless environments like Vercel
 ## Features
 
 - 🔒 **Zero-trust encryption** — Your API keys are AES-256-GCM encrypted. Decrypted only in memory at runtime.
-- 🔄 **Smart fallback routing** — Automatic failover on 429 (rate limit) or 5xx errors.
-- 🤖 **Multi-provider support** — OpenAI, Groq, Anthropic, Gemini, Mistral, xAI, DeepSeek, OpenRouter, Cohere.
-- 📦 **Zero runtime dependencies** — Only uses Node.js built-in `crypto` and native `fetch`.
-- ⚡ **OpenAI-compatible API** — Drop-in replacement interface: `keyking.chat.completions.create()`.
-- 🦥 **Lazy decryption** — Vault is decrypted on first API call, not at import time.
+- 🔄 **Smart fallback routing** — Automatic failover on 429 / 5xx / timeout / network errors. In auto mode the cascade walks **every** provider tier you hold a key for, not a fixed 3.
+- ⏳ **`Retry-After`-aware backoff** — a rate-limited key cools for exactly as long as the provider asked (with jitter), not a blanket 60s.
+- 🎯 **Per-model lockout** — a 404 / "unknown model" locks just that `(key, model)` pair; the key keeps serving every other model.
+- 🧭 **Structured routing facts** — every response (and the first and final stream chunks) carries `_keyking`: `{ provider, model, requested_model, fallback, attempts[], latency_ms, ttfb_ms }` — everything a metering layer needs to bill what actually happened.
+- 📊 **Token usage on every stream** — usage is always requested (`stream_options.include_usage`) and delivered on the final chunk; if a provider still sends none, `usage_missing: true` is set instead of inventing numbers.
+- 🛑 **Cancellable** — pass an `AbortSignal` and the upstream request stops, so cost stops accruing.
+- 🤖 **255+ providers** — OpenAI, Anthropic, Groq, Gemini, Mistral, xAI, DeepSeek, OpenRouter, Cohere and the full KeyKing catalog, with real OpenAI ⇆ Anthropic request/response/stream translation (tools included).
+- 📦 **Zero runtime dependencies** — Only Web Crypto (`globalThis.crypto.subtle`) and native `fetch`. Built and tested for the **Node.js runtime** (Vercel Node functions, AWS Lambda, plain Node) with no server process — see [Requirements](#requirements).
+- ⚡ **OpenAI-compatible API** — Drop-in interface: `keyking.chat.completions.create()`.
+- 🦥 **Lazy decryption** — Vault is decrypted on first API call, not at import time; a failed decrypt doesn't poison the cache.
 
 ---
 
@@ -101,8 +106,13 @@ console.log(response.choices[0].message.content);
 |-------------|-----------|------------------------------|--------------------------------------|
 | `vault`        | `string`        | `process.env.KEYKING_VAULT`  | Encrypted vault string               |
 | `password`     | `string`        | `process.env.KEYKING_PASSWORD` | Vault decryption password          |
-| `timeout`      | `number`        | `60000`                      | Request timeout in ms                |
-| `maxRetries`   | `number`        | `3`                          | Max fallback attempts                |
+| `timeout`      | `number`        | `60000`                      | Non-stream calls: per-attempt total timeout in ms (headers **and** body). Streams: default for `timeoutMs`. |
+| `timeoutMs`    | `number`        | `timeout`                    | Streams: max wait for the **first byte**. Not a total-duration limit — a healthy stream can run as long as it needs. |
+| `idleTimeoutMs`| `number`        | `30000`                      | Streams: max gap between chunks once the stream has started. A stall aborts the upstream request and throws a retryable `ProviderError` (`kind: "timeout"`). |
+| `onComplete`   | `(info) => void`| `undefined`                  | Called exactly once per `create()` call — success, failure, early stop or abort. See [Metering](#metering-usage-routing-facts-and-onComplete). |
+| `overallTimeout` | `number`      | `120000`                     | Deadline across the whole fallback cascade in ms |
+| `maxRetries`   | `number`        | _auto_                       | Hard cap on provider tiers to try. Unset = walk every tier that has a key (safety cap 8). |
+| `keysPerTier`  | `number`        | `2`                          | Distinct keys to try per provider before cascading |
 | `routingRules` | `RoutingRule[]` | `undefined`                  | Array of `{ provider, model }` pairs for strict, ordered fallback routing. If provided, disables default auto-mapping fallback behavior. |
 | `debug`        | `boolean`       | `false`                      | Log routing decisions to stderr      |
 
@@ -118,7 +128,7 @@ const keyking = new KeyKing({
 });
 ```
 
-### `keyking.chat.completions.create(request)`
+### `keyking.chat.completions.create(request, options?)`
 
 Accepts the same parameters as [OpenAI's Chat Completions API](https://platform.openai.com/docs/api-reference/chat/create):
 
@@ -132,12 +142,100 @@ interface ChatCompletionRequest {
   stop?: string | string[];
   tools?: Tool[];
   tool_choice?: "none" | "auto" | "required";
-  response_format?: { type: "text" | "json_object" };
+  response_format?: { type: "text" | "json_object" } | { type: "json_schema"; json_schema: { name: string; schema?: object } };
   // ... and more
+}
+
+interface RequestOptions {
+  signal?: AbortSignal;        // abort → upstream cancelled, stream ends, onComplete still fires
+  onComplete?: (info) => void; // in addition to the constructor-level onComplete
+  timeoutMs?: number;          // per-call override (streams: time to first byte)
+  idleTimeoutMs?: number;      // per-call override (streams: gap between chunks)
+  timeout?: number;            // per-call override (non-stream total)
 }
 ```
 
-Returns a `ChatCompletionResponse` with an extra `_keyking_provider` field indicating which provider served the request.
+Returns a `ChatCompletionResponse` (or an `AsyncGenerator` of chunks when `stream: true`). Both carry structured routing metadata:
+
+```typescript
+response._keyking_provider   // "Groq" — the provider that served the request (kept for compatibility)
+response._keyking            // see below
+```
+
+```typescript
+_keyking: {
+  provider: string;          // provider that actually served the request
+  model: string;             // model that actually served it (what you should price)
+  requested_model: string;   // what the caller asked for
+  fallback: boolean;         // true if the serving provider/model differs from the first route tried
+  attempts: Array<{ provider; model; ok; status?; error_code?; error? }>;
+  latency_ms: number;        // total; streams also get ttfb_ms
+  ttfb_ms?: number;
+  usage_missing?: boolean;   // provider reported no usage — `usage` is left undefined, never invented
+  dropped_params?: string[]; // request fields this route can't take, removed instead of causing a 400
+}
+```
+
+- **Non-stream**: attached to the response.
+- **Stream**: every chunk's `model` is the model actually used. `_keyking` is on the **first** chunk (partial: latency so far) and on the **final** chunk, which also carries `usage` (`choices: []`).
+- `attempts` lists every route tried in order, so you can log exactly why the cascade landed where it did. `error_code` is one of `ratelimit`, `server`, `timeout`, `network`, `auth`, `model`, `client`.
+- `create({ stream: true })` resolves once the **first chunk** has arrived from the provider (that is what makes failover before the first chunk possible).
+
+### Metering: usage, routing facts and `onComplete`
+
+The SDK is a stateless router: it does no billing. It reports facts so *you* can meter.
+
+```typescript
+// app/api/chat/route.ts  — Node.js runtime
+export const runtime = "nodejs";
+
+const keyking = new KeyKing({
+  onComplete: (info) => {
+    // exactly once per call: success, failure, early stop or abort
+    // info: { provider, model, requested_model, usage, usage_missing, attempts, fallback,
+    //         latency_ms, ttfb_ms, stream, aborted?, error? }
+    void settleCredits(info);   // keep it quick — it runs inline. Use waitUntil() for slow work.
+  },
+});
+
+export async function POST(req: Request) {
+  const body = await req.json();
+  const stream = await keyking.chat.completions.create(
+    { ...body, stream: true },
+    { signal: req.signal }      // client disconnects → upstream request is cancelled
+  );
+
+  const encoder = new TextEncoder();
+  return new Response(
+    new ReadableStream({
+      async pull(controller) {
+        const { value, done } = await stream.next();
+        if (done) return controller.close();
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify(value)}\n\n`));
+      },
+      cancel: () => stream.return(undefined), // consumer went away → cleans up + fires onComplete
+    }),
+    { headers: { "content-type": "text/event-stream" } }
+  );
+}
+```
+
+**Usage.** `usage` is `{ prompt_tokens, completion_tokens, total_tokens, prompt_tokens_details? }`. Cached input is reported as `prompt_tokens_details.cached_tokens`; for Anthropic, cache writes appear as `prompt_tokens_details.cache_creation_input_tokens`. In every case `prompt_tokens` **includes** cached and cache-written tokens (OpenAI semantics — Anthropic's own `input_tokens` excludes them, so the SDK adds them back). Uncached input = `prompt_tokens − cached_tokens − (cache_creation_input_tokens ?? 0)`.
+If the provider reports no usage, `usage` is `undefined` and `usage_missing` is `true` — fall back to your own estimate. If the caller stops reading a stream early or aborts, usage is usually unknown too (`usage_missing: true`, `aborted: true`): bill from your own count of what you streamed.
+
+**Streamed usage per provider.** The SDK sends `stream_options: { include_usage: true }` unless you set it yourself. It is controlled by the per-provider `streamUsageOption` flag in the provider config:
+
+| Provider | Sent? | Basis |
+|---|---|---|
+| OpenAI, DeepSeek, Gemini (OpenAI-compat) | yes | documented |
+| OpenRouter | yes (ignored) | usage is always included in the last chunk |
+| Groq, xAI | yes | not confirmed in the docs we could reach; if a provider answers 400/422 mentioning `stream_options`, the SDK retries that same route once without it and remembers (not a fallback, not an attempt) |
+| Mistral, Cohere | **no** | option not documented; Mistral validates fields strictly |
+| other catalog providers | yes | same retry-without safety net |
+
+Groq's `x_groq.usage` is honoured when top-level usage is absent.
+
+**Provider quirks handled for you.** Anthropic is streamed for real (SSE → chunks, incremental text *and* tool calls). Gemini's OpenAI-compat tool-call deltas (no `index`/`id`/`type`, whole call per chunk, `finish_reason: "stop"`) are normalised to the OpenAI shape. Unsupported parameters are dropped rather than sent (Cohere's documented list, Gemini's, Groq's, OpenAI reasoning models' `temperature`/`top_p`; `max_tokens` → `max_completion_tokens` for `o*`/`gpt-5*`; Anthropic temperature clamped to ≤ 1 and never sent with `top_p`) and named in `_keyking.dropped_params`.
 
 ### Utility Methods
 
@@ -186,18 +284,31 @@ resolveProvider("gpt-4o"); // "OpenAI"
 
 ## Fallback Behavior
 
-When the primary provider fails with a retryable error (HTTP 429 or 5xx):
+**Only retryable failures cascade**: `429`, `5xx`, network errors, time-to-first-byte / idle timeouts, and `404` (model not on this route). `400`, `401` and `403` **never** fall back — they mean the request or credential is wrong, and another route would only bill a bogus retry. They throw a `ProviderError` (`retryable: false`, `status`, `attempts`) immediately. When every retryable route is exhausted (or `overallTimeout` passes) the SDK throws `AllProvidersFailedError` with the full `attempts` list.
 
-- **OpenAI → Groq**: Model is automatically mapped (e.g., `gpt-4o` → `llama-3.3-70b-versatile`)
-- **Any → OpenRouter**: The original model name is forwarded to OpenRouter
-- **Non-retryable errors** (400, 401, 403): Thrown immediately, no fallback
+**Streams: failover is allowed only before the first chunk is yielded to the caller.** A `429`, 5xx, network error, or stall before that moment moves on to the next route. After the first chunk, a failure **throws** (`ProviderError`, e.g. `kind: "timeout"` for an idle stall) — the SDK never silently switches provider mid-answer, because that would corrupt both the text and the billing. What differs per failure is how the **key** that just failed is treated afterwards:
+
+| Failure | Key cooldown | Model mapping |
+|---|---|---|
+| `429` with `Retry-After` | exactly that long (+jitter), capped 5 min | — |
+| `429` without a header | 30s → doubles per repeat, capped 5 min | — |
+| `5xx` | 30s → doubles, capped 5 min | — |
+| timeout / network | ~5s → doubles, capped 60s | — |
+| `401` / `403` | 5 min (request is **not** retried elsewhere) | — |
+| `404` / "unknown model" | key untouched — only the `(key, model)` pair locks for 5 min | — |
+| `400` (bad request shape) | none — a caller's bad request must not sideline a shared key; **no fallback** | — |
+
+- **OpenAI → Groq**: `gpt-4o` → `llama-3.3-70b-versatile` (and similar) automatically
+- **Any → OpenRouter / other**: the original model name is forwarded
+- In **auto mode** the cascade order is: your requested model's provider → the providers you hold
+  keys for (curated order) → the rest of the catalog order.
 
 ---
 
 ## Error Handling
 
 ```typescript
-import { KeyKing, KeyKingError, AllProvidersFailedError } from "keyking-sdk";
+import { KeyKing, KeyKingError, ProviderError, RequestAbortedError, AllProvidersFailedError } from "keyking-sdk";
 
 try {
   const response = await keyking.chat.completions.create({
@@ -206,7 +317,11 @@ try {
   });
 } catch (err) {
   if (err instanceof AllProvidersFailedError) {
-    console.error("All providers failed:", err.errors);
+    console.error("All providers failed:", err.attempts); // every route tried, in order
+  } else if (err instanceof ProviderError) {
+    // err.provider, err.statusCode, err.retryable, err.attempts
+  } else if (err instanceof RequestAbortedError) {
+    // your AbortSignal fired before a stream started (mid-stream aborts just end the stream)
   } else if (err instanceof KeyKingError) {
     console.error(`KeyKing error [${err.code}]:`, err.message);
   }
@@ -267,12 +382,14 @@ export default async function handler(req, res) {
 - **Memory-only decryption** — Keys exist in memory only during the function execution.
 - **No network exposure** — The SDK calls providers directly; no intermediate proxy to compromise.
 - **PBKDF2 key derivation** — 100,000 iterations with SHA-256 makes brute-force impractical.
+- **Nothing secret in errors, logs or callbacks** — provider error bodies are truncated and scrubbed of every vault key, the vault string, the password, `Bearer …` tokens and key-shaped strings before they reach `ProviderError` messages, `debug` output or `onComplete`.
 
 ---
 
 ## Requirements
 
-- Node.js ≥ 18.0.0 (for native `fetch` and `crypto` support)
+- **Node.js runtime.** Built and tested for Node (Vercel: `export const runtime = "nodejs"`). Do not rely on the Edge runtime: it is untested, and 3.1.0 adds streaming/cancellation code paths that have only been exercised on Node. (The vault is decrypted with Web Crypto, `globalThis.crypto.subtle`, not `node:crypto`; it needs a Node version where that global exists — Node 20+ recommended.)
+- Native `fetch`, `ReadableStream`, `AbortController` (Node 18+ has them)
 - A KeyKing vault exported from the [KeyKing desktop app](https://github.com/Malaybhai11/keyking)
 
 ---

@@ -1,7 +1,7 @@
 {
   "name": "keyking-sdk",
-  "version": "3.0.2",
-  "description": "Zero-Trust Serverless SDK for KeyKing — Route LLM API calls with automatic failover, no proxy needed.",
+  "version": "3.1.0",
+  "description": "Zero-Trust Serverless SDK for KeyKing \u2014 Route LLM API calls with automatic failover, no proxy needed.",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "files": [
@@ -9,6 +9,8 @@
   ],
   "scripts": {
     "build": "tsc",
+    "test": "vitest run",
+    "check": "npm run build && node dist/__checks__/anthropic-translation.check.js && node dist/__checks__/routing-robustness.check.js",
     "prepublishOnly": "npm run build"
   },
   "keywords": [
@@ -33,6 +35,7 @@
   },
   "devDependencies": {
     "@types/node": "^25.9.1",
-    "typescript": "^5.0.0"
+    "typescript": "^5.0.0",
+    "vitest": "^5.0.1"
   }
 }
