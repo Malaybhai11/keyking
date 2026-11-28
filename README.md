@@ -115,4 +115,6 @@ Read the [full security explanation](https://keyking.ledgion.in/security) and re
 
 Issues and pull requests are welcome. Please avoid including real credentials, vault passwords, or private request content in reports and test fixtures.
 
+For updates on KeyKing and other AI developer tools, [follow Malay on GitHub](https://github.com/Malaybhai11).
+
 <div align="center"><strong>KeyKing AI — your AI keys, one local endpoint, automatic fallback.</strong></div>
