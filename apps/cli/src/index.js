@@ -9,6 +9,7 @@ import { listProjects, findProjectForPath, registerProject, deleteProject } from
 import { listProjectArtifacts, saveArtifact, deleteArtifact } from "./artifacts.js";
 import { syncOpencodeConfig } from "./opencode.js";
 import { launchHarness } from "./harness.js";
+import { printHandoffTimeline, sealSession, listLiveSessions, readHandoffSettings } from "./handoff.js";
 
 export async function main(args = process.argv.slice(2)) {
   const command = args[0];
@@ -53,6 +54,43 @@ export async function main(args = process.argv.slice(2)) {
   if (command === "cursor") {
     if (!project) project = registerProject(process.cwd());
     return launchHarness("cursor", project.path, project, "", args.slice(1));
+  }
+
+  if (command === "handoff" || command === "handoffs") {
+    const sub = args[1];
+
+    if (sub === "seal") {
+      const live = (await listLiveSessions()).filter((s) => !project || s.project_id === project.id);
+      if (!live.length) {
+        logWarn("No live session to seal in this workspace.");
+        return;
+      }
+      for (const s of live) {
+        const record = await sealSession(s.session_key, "manual");
+        if (record) {
+          logSuccess(`Sealed ${s.harness} session — ${record.commits?.length || 0} commits, ${record.turn_count} turns.`);
+        } else {
+          logWarn(`Session ${s.harness} had nothing worth handing off.`);
+        }
+      }
+      return;
+    }
+
+    if (sub === "settings") {
+      const settings = readHandoffSettings();
+      console.log(`\n${C.bold}Session handoff settings${C.reset}`);
+      console.log(`  Enabled:            ${settings.enabled ? "yes" : "no"}`);
+      console.log(`  LLM summaries:      ${settings.llm_summary_enabled ? `yes (${settings.summary_model})` : "no (deterministic capture only)"}`);
+      console.log(`  Capture objective:  ${settings.capture_objective ? "yes" : "no"}`);
+      console.log(`  Replayed per session: ${settings.replay_count}`);
+      console.log(`  Idle seal timeout:  ${Math.round(settings.idle_timeout_secs / 60)} min`);
+      logInfo("Change these in the KeyKing desktop app under Context Manager → Handoffs.");
+      return;
+    }
+
+    const limit = Number.parseInt(sub, 10);
+    await printHandoffTimeline(project, Number.isFinite(limit) && limit > 0 ? limit : 5);
+    return;
   }
 
   if (command === "setup-cursor" || command === "cursor-setup") {
@@ -275,6 +313,9 @@ ${C.bold}USAGE:${C.reset}
   keyking claude [args...]    Launch Claude Code routed through KeyKing
   keyking aider [args...]     Launch Aider routed through KeyKing
   keyking codex [args...]     Launch Codex routed through KeyKing
+  keyking handoff [n]         Show this workspace's session handoff timeline
+  keyking handoff seal        Seal the live session into a handoff right now
+  keyking handoff settings    Show current handoff capture settings
   keyking status              Check proxy connection & active models
   keyking --help              Show this help message
 

@@ -64,7 +64,14 @@ fn main() {
             commands::scan_project_context,
             commands::pick_folder,
             commands::ai_review_and_distill_artifact,
-            commands::derive_codebase_context
+            commands::derive_codebase_context,
+            commands::list_handoffs,
+            commands::delete_handoff,
+            commands::set_handoff_pinned,
+            commands::set_handoff_note,
+            commands::get_handoff_settings,
+            commands::save_handoff_settings,
+            commands::preview_handoff_replay
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -82,7 +89,10 @@ async fn start_proxy(handle: tauri::AppHandle, vault_state: Arc<VaultState>, sys
         .route("/v1/responses", axum::routing::post(crate::proxy::responses::handle_responses))
         .route("/v1/models", axum::routing::get(ProxyRouter::handle_models))
         .route("/auth/callback", axum::routing::get(handle_auth_callback))
-        .with_state(router);
+        .route("/session/open", axum::routing::post(ProxyRouter::handle_session_open))
+        .route("/session/seal", axum::routing::post(ProxyRouter::handle_session_seal))
+        .route("/session/live", axum::routing::get(ProxyRouter::handle_session_live))
+        .with_state(router.clone());
 
     let listener = match tokio::net::TcpListener::bind(addr).await {
         Ok(l) => l,
@@ -92,6 +102,19 @@ async fn start_proxy(handle: tauri::AppHandle, vault_state: Arc<VaultState>, sys
 
     let actual_port = listener.local_addr().unwrap().port();
     println!("Key King proxy running on port {}", actual_port);
+    router.bound_port.store(actual_port, std::sync::atomic::Ordering::Relaxed);
+
+    // Idle sweeper: seals sessions whose wrapper never reported an exit (crash,
+    // kill -9, or a client that connected to the gateway directly).
+    let sweeper = router.clone();
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(std::time::Duration::from_secs(60));
+        ticker.tick().await; // the first tick fires immediately; skip it
+        loop {
+            ticker.tick().await;
+            sweeper.sweep_idle_sessions().await;
+        }
+    });
 
     handle.emit("proxy-started", actual_port).ok();
 

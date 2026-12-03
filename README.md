@@ -16,6 +16,7 @@ Store provider keys in an encrypted local vault. Use one OpenAI-compatible endpo
 - **One endpoint** — connect OpenAI-compatible apps to `http://127.0.0.1:8787/v1`.
 - **Priority fallback** — order explicit provider/model pairs and fail over after eligible errors.
 - **Coding-agent workflows** — adapters and wrappers for Claude Code and OpenAI Codex.
+- **Session handoff** — each agent session is sealed when it ends, so the next one resumes instead of starting amnesiac.
 - **Multiple providers** — route user-supplied credentials for OpenAI, Anthropic, Groq, Gemini, Mistral, and others.
 - **Serverless option** — use the TypeScript `keyking-sdk` with an exported encrypted vault.
 
