@@ -1,5 +1,12 @@
+import type { Metadata } from "next";
 import React from "react";
 import { Terminal, ShieldAlert } from "lucide-react";
+
+export const metadata: Metadata = {
+  title: "Claude Code Wrapper",
+  description: "Use the keyking-claude wrapper to connect Claude Code to KeyKing's local endpoint and route requests through your configured providers.",
+  alternates: { canonical: "https://keyking.ledgion.in/docs/pro/integrations/claude" },
+};
 
 export default function ClaudeCodePage() {
  return (
