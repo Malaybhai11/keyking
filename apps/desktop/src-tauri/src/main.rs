@@ -74,7 +74,6 @@ async fn start_proxy(handle: tauri::AppHandle, vault_state: Arc<VaultState>, sys
     let addr = SocketAddr::from(([127, 0, 0, 1], 8787));
     let fallback_addr = SocketAddr::from(([127, 0, 0, 1], 8788));
 
-    println!("Key King system key: {}", &*system_key);
     let router = Arc::new(ProxyRouter::new(vault_state, system_key, Some(handle.clone())));
     let app = Router::new()
         .route("/v1/chat/completions", axum::routing::post(ProxyRouter::handle_chat))
