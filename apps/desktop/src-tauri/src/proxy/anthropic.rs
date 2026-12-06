@@ -290,27 +290,19 @@ pub async fn handle_anthropic_messages(
     }
 
     if !stream {
-        // Make a non-streaming request via the internal endpoint
-        let client = reqwest::Client::new();
-        let self_url = "http://127.0.0.1:8787/v1/chat/completions";
-        let system_key = router.system_key.as_str();
-        
-        let response = match client.post(self_url)
-            .header("Authorization", format!("Bearer {}", system_key))
-            .json(&normalized)
-            .send().await
-        {
-            Ok(res) => res,
-            Err(e) => return (StatusCode::BAD_GATEWAY, format!("Failed internal proxy: {}", e)).into_response(),
-        };
-        
+        let response = ProxyRouter::route_chat(router, normalized).await;
         if !response.status().is_success() {
-            let status = response.status();
-            let text = response.text().await.unwrap_or_default();
-            return (status, text).into_response();
+            return response;
         }
-        
-        let openai_resp: serde_json::Value = response.json().await.unwrap_or_else(|_| json!({}));
+
+        let openai_resp: serde_json::Value = match axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .ok()
+            .and_then(|body| serde_json::from_slice(&body).ok())
+        {
+            Some(response) => response,
+            None => return (StatusCode::BAD_GATEWAY, "Invalid response from the chat router").into_response(),
+        };
         let upstream_message = &openai_resp["choices"][0]["message"];
         let content = upstream_message["content"].as_str().unwrap_or("");
         
