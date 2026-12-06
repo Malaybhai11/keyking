@@ -38,12 +38,14 @@ export function formatTokens(tokens: number): string {
 
 interface EventContextValue {
   events: RoutingEvent[]
+  historyStatus: 'loading' | 'ready' | 'error'
   addEvent: (e: RoutingEvent) => void
   clearEvents: () => void
 }
 
 const EventContext = createContext<EventContextValue>({
   events: [],
+  historyStatus: 'loading',
   addEvent: () => {},
   clearEvents: () => {},
 })
@@ -52,28 +54,38 @@ export const useEvents = () => useContext(EventContext)
 
 function EventProvider({ children }: { children: ReactNode }) {
   const [events, setEvents] = useState<RoutingEvent[]>([])
+  const [historyStatus, setHistoryStatus] = useState<EventContextValue['historyStatus']>('loading')
   const maxEvents = 200
 
   useEffect(() => {
-    invoke<RoutingEvent[]>('list_routing_events')
+    let active = true
+    const unlisten = listen<RoutingEvent>('routing-event', (event) => {
+      setEvents(prev => [event.payload, ...prev.filter(item => item.id !== event.payload.id)].slice(0, maxEvents))
+    })
+
+    unlisten.then(() => invoke<RoutingEvent[]>('list_routing_events'))
       .then((history) => {
-        setEvents(history.slice(0, maxEvents))
+        if (!active) return
+        setEvents(current => {
+          const currentIds = new Set(current.map(event => event.id))
+          return [...current, ...history.filter(event => !currentIds.has(event.id))].slice(0, maxEvents)
+        })
+        setHistoryStatus('ready')
       })
       .catch((err) => {
+        if (!active) return
         console.error('Failed to load routing logs:', err)
+        setHistoryStatus('error')
       })
 
-    const unlisten = listen<RoutingEvent>('routing-event', (event) => {
-      setEvents(prev => [event.payload, ...prev].slice(0, maxEvents))
-    })
-    
     const unlistenUpdate = listen<{id: string, tokens_used: number}>('routing-event-update', (event) => {
       setEvents(prev => prev.map(e => e.id === event.payload.id ? { ...e, tokens_used: event.payload.tokens_used } : e))
     })
     
-    return () => { 
-      unlisten.then(fn => fn())
-      unlistenUpdate.then(fn => fn())
+    return () => {
+      active = false
+      unlisten.then(fn => fn()).catch(() => {})
+      unlistenUpdate.then(fn => fn()).catch(() => {})
     }
   }, [])
 
@@ -86,7 +98,7 @@ function EventProvider({ children }: { children: ReactNode }) {
   }
 
   return (
-    <EventContext.Provider value={{ events, addEvent, clearEvents }}>
+    <EventContext.Provider value={{ events, historyStatus, addEvent, clearEvents }}>
       {children}
     </EventContext.Provider>
   )
