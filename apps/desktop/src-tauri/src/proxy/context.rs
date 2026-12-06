@@ -24,6 +24,7 @@ pub struct AssembledContext {
     pub git: GitInfo,
     pub file_tree: String,
     pub artifacts_markdown: String,
+    pub handoffs_markdown: String,
     pub full_markdown: String,
     pub wrapped_context: String,
 }
@@ -279,6 +280,25 @@ pub fn collect_high_priority_artifacts(
         .join("\n")
 }
 
+/// Retrieve and format the most recent sealed session handoffs for the project.
+pub fn collect_recent_handoffs(
+    project_id: Option<&str>,
+    replay: Option<crate::proxy::handoff::HandoffReplay<'_>>,
+    max_body_chars: usize,
+) -> String {
+    let (Some(project_id), Some(replay)) = (project_id, replay) else {
+        return String::new();
+    };
+
+    let mut recent = crate::proxy::handoff::recent_handoffs(replay.file, project_id, replay.count);
+    if !replay.include_objective {
+        for record in &mut recent {
+            record.objective = None;
+        }
+    }
+    crate::proxy::handoff::render_handoff_section(&recent, max_body_chars)
+}
+
 /// Render the markdown briefing
 fn render_markdown(
     project_name: &str,
@@ -287,7 +307,13 @@ fn render_markdown(
     git: &GitInfo,
     file_tree: &str,
     artifacts_md: &str,
+    handoffs_md: &str,
 ) -> String {
+    let handoff_section = if handoffs_md.is_empty() {
+        String::new()
+    } else {
+        format!("\n---\n\n## 🔄 Session Handoff\n{handoffs_md}")
+    };
     format!(
 r#"# 👑 KeyKing Project Context: {project_name}
 
@@ -325,6 +351,7 @@ Recent Commits:
 
 ## 📜 KeyKing Stored Artifacts (HIGH Priority)
 {artifacts_md}
+{handoff_section}
 "#,
         project_name = project_name,
         tech_stack = tech_stack,
@@ -334,6 +361,7 @@ Recent Commits:
         git_status = git.status,
         git_commits = git.commits,
         artifacts_md = artifacts_md,
+        handoff_section = handoff_section,
     )
 }
 
@@ -343,6 +371,7 @@ pub fn assemble_project_context(
     project_name: &str,
     project_id: Option<&str>,
     artifacts_file: Option<&Path>,
+    mut replay: Option<crate::proxy::handoff::HandoffReplay<'_>>,
 ) -> Result<AssembledContext, String> {
     if !project_path.exists() {
         return Err(format!("Project directory does not exist: {}", project_path.display()));
@@ -364,31 +393,52 @@ pub fn assemble_project_context(
     let mut truncate_git = false;
     let mut max_art_chars = MAX_ARTIFACT_BODY_CHARS;
 
+    let mut max_handoff_chars = crate::proxy::handoff::MAX_HANDOFF_BODY_CHARS;
+
     let mut file_tree = collect_file_tree(project_path, top_level_only);
     let mut git = collect_git_info(project_path, truncate_git, truncate_git);
     let mut artifacts_md = collect_high_priority_artifacts(project_id, artifacts_file, max_art_chars);
-    let mut full_markdown = render_markdown(&name, &p_path_str, &tech_stack, &git, &file_tree, &artifacts_md);
+    let mut handoffs_md = collect_recent_handoffs(project_id, replay, max_handoff_chars);
+    let mut full_markdown = render_markdown(&name, &p_path_str, &tech_stack, &git, &file_tree, &artifacts_md, &handoffs_md);
 
     // Truncation budget cascade (§2 of design spec)
     // 1. Drop full file tree (replace with top-level dirs only)
     if full_markdown.len() > MAX_CONTEXT_BUDGET_CHARS {
         top_level_only = true;
         file_tree = collect_file_tree(project_path, top_level_only);
-        full_markdown = render_markdown(&name, &p_path_str, &tech_stack, &git, &file_tree, &artifacts_md);
+        full_markdown = render_markdown(&name, &p_path_str, &tech_stack, &git, &file_tree, &artifacts_md, &handoffs_md);
     }
 
-    // 2. Truncate git log to 1 entry and status to 3 lines
+    // 2. Replay only the single most recent handoff instead of the full window.
+    //    The newest session is always the highest-value one, so depth goes before detail.
+    if full_markdown.len() > MAX_CONTEXT_BUDGET_CHARS && replay.is_some_and(|config| config.count > 1) {
+        if let Some(config) = &mut replay {
+            config.count = 1;
+        }
+        handoffs_md = collect_recent_handoffs(project_id, replay, max_handoff_chars);
+        full_markdown = render_markdown(&name, &p_path_str, &tech_stack, &git, &file_tree, &artifacts_md, &handoffs_md);
+    }
+
+    // 3. Truncate git log to 1 entry and status to 3 lines
     if full_markdown.len() > MAX_CONTEXT_BUDGET_CHARS {
         truncate_git = true;
         git = collect_git_info(project_path, truncate_git, truncate_git);
-        full_markdown = render_markdown(&name, &p_path_str, &tech_stack, &git, &file_tree, &artifacts_md);
+        full_markdown = render_markdown(&name, &p_path_str, &tech_stack, &git, &file_tree, &artifacts_md, &handoffs_md);
     }
 
-    // 3. Truncate artifact bodies to 150 characters
+    // 4. Truncate artifact bodies to 150 characters
     if full_markdown.len() > MAX_CONTEXT_BUDGET_CHARS {
         max_art_chars = 150;
         artifacts_md = collect_high_priority_artifacts(project_id, artifacts_file, max_art_chars);
-        full_markdown = render_markdown(&name, &p_path_str, &tech_stack, &git, &file_tree, &artifacts_md);
+        full_markdown = render_markdown(&name, &p_path_str, &tech_stack, &git, &file_tree, &artifacts_md, &handoffs_md);
+    }
+
+    // 5. Last resort: compress the surviving handoff narrative. The deterministic
+    //    facts (commits, files, branch) are kept whole — only prose is squeezed.
+    if full_markdown.len() > MAX_CONTEXT_BUDGET_CHARS && replay.is_some() {
+        max_handoff_chars = 200;
+        handoffs_md = collect_recent_handoffs(project_id, replay, max_handoff_chars);
+        full_markdown = render_markdown(&name, &p_path_str, &tech_stack, &git, &file_tree, &artifacts_md, &handoffs_md);
     }
 
     let wrapped_context = format!("[KeyKing Project Context]\n{}\n[/KeyKing Project Context]\n\n", full_markdown.trim());
@@ -400,6 +450,7 @@ pub fn assemble_project_context(
         git,
         file_tree,
         artifacts_markdown: artifacts_md,
+        handoffs_markdown: handoffs_md,
         full_markdown,
         wrapped_context,
     })
@@ -531,7 +582,7 @@ pub mod tests {
         let dir = tempdir().unwrap();
         File::create(dir.path().join("Cargo.toml")).unwrap().write_all(b"[package]\nname=\"huge\"").unwrap();
         
-        let assembled = assemble_project_context(dir.path(), "huge-app", Some("prj_test"), None).unwrap();
+        let assembled = assemble_project_context(dir.path(), "huge-app", Some("prj_test"), None, None).unwrap();
         assert!(assembled.wrapped_context.starts_with("[KeyKing Project Context]"));
         assert!(assembled.wrapped_context.ends_with("[/KeyKing Project Context]\n\n"));
         assert!(assembled.full_markdown.contains("# 👑 KeyKing Project Context: huge-app"));
