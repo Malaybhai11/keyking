@@ -280,6 +280,7 @@ const KNOWN_MODEL_PREFIXES: [string, Provider][] = [
   ["codecraft", "CodeCraft"],
   ["codecraftapi", "CodeCraft"],
   ["codecrafters", "CodeCraft"],
+  ["gpt-5", "OpencodeZen"],
   ["gpt-", "OpenAI"],
   ["o1", "OpenAI"],
   ["o3", "OpenAI"],
