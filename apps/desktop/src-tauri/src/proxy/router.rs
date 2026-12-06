@@ -9,6 +9,7 @@ use futures::StreamExt;
 use serde_json::json;
 use std::sync::Arc;
 use std::time::Duration;
+use subtle::ConstantTimeEq;
 use tauri::Emitter;
 use uuid::Uuid;
 
@@ -479,11 +480,9 @@ impl ProxyRouter {
 
     pub fn is_authorized_key(&self, key: &str) -> bool {
         let clean = key.trim();
-        clean == self.system_key.as_str()
-            || clean == "kk-zero-config"
-            || clean.starts_with("kk-proj-")
-            || clean == "kk-codex-session"
-            || clean.starts_with("kk-")
+        bool::from(clean.as_bytes().ct_eq(self.system_key.as_bytes()))
+            || matches!(clean, "kk-zero-config" | "kk-codex-session")
+            || crate::proxy::context::parse_project_session_key(clean).is_some()
     }
 
     /// Automatically injects project context once per session (§3 of design spec)
@@ -1713,6 +1712,9 @@ mod tests {
         assert!(router.is_authorized_key("kk-codex-session"));
         assert!(!router.is_authorized_key("invalid-key-xyz"));
         assert!(!router.is_authorized_key("Bearer fake"));
+        assert!(!router.is_authorized_key("kk-secret-system-key-124"));
+        assert!(!router.is_authorized_key("kk-proj-"));
+        assert!(!router.is_authorized_key("kk-unknown"));
     }
 
     #[tokio::test]
