@@ -1,5 +1,12 @@
+import type { Metadata } from "next";
 import React from "react";
 import { Shield } from "lucide-react";
+
+export const metadata: Metadata = {
+  title: "Zero-Trust Vault",
+  description: "Learn how the KeyKing vault uses AES-256-GCM encryption to protect AI provider API keys stored on your device.",
+  alternates: { canonical: "https://keyking.ledgion.in/docs/pro/zero-trust" },
+};
 
 export default function ZeroTrustPage() {
  return (

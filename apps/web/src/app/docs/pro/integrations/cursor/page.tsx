@@ -1,5 +1,12 @@
+import type { Metadata } from "next";
 import React from "react";
 import { Terminal } from "lucide-react";
+
+export const metadata: Metadata = {
+  title: "Cursor IDE Integration",
+  description: "Connect Cursor IDE to the local KeyKing gateway by overriding its OpenAI base URL and using your configured AI providers.",
+  alternates: { canonical: "https://keyking.ledgion.in/docs/pro/integrations/cursor" },
+};
 
 export default function CursorPage() {
  return (

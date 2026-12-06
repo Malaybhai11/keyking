@@ -1,5 +1,12 @@
+import type { Metadata } from "next";
 import React from "react";
 import { Play } from "lucide-react";
+
+export const metadata: Metadata = {
+  title: "Proxy Setup Tutorial",
+  description: "Follow step-by-step instructions to start the KeyKing desktop proxy and connect a local Python or Node.js client to its OpenAI-compatible endpoint.",
+  alternates: { canonical: "https://keyking.ledgion.in/docs/pro/tutorial-proxy" },
+};
 
 export default function TutorialProxyPage() {
  return (

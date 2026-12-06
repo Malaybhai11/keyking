@@ -18,7 +18,6 @@ use tokio::sync::mpsc;
 
 use crate::proxy::{router::ProxyRouter, NormalizedRequest};
 
-const KEYKING_CODEX_WRAPPER_KEY: &str = "kk-zero-config";
 const DEFAULT_CODEX_MODEL_ALIAS: &str = "gpt-4o";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -259,7 +258,7 @@ pub async fn handle_responses(
     headers: HeaderMap,
     Json(raw): Json<Value>,
 ) -> Response {
-    if !authorized_codex_request(&headers, router.system_key.as_str()) {
+    if !authorized_codex_request(&headers, &router) {
         return api_error(
             StatusCode::UNAUTHORIZED,
             "invalid_api_key",
@@ -353,7 +352,7 @@ pub async fn handle_responses(
     response
 }
 
-fn authorized_codex_request(headers: &HeaderMap, system_key: &str) -> bool {
+fn authorized_codex_request(headers: &HeaderMap, router: &ProxyRouter) -> bool {
     let Some(value) = headers
         .get("authorization")
         .and_then(|value| value.to_str().ok())
@@ -363,11 +362,7 @@ fn authorized_codex_request(headers: &HeaderMap, system_key: &str) -> bool {
         return false;
     };
 
-    value == system_key
-        || value == KEYKING_CODEX_WRAPPER_KEY
-        || value == "kk-zero-config"
-        || value.starts_with("kk-proj-")
-        || value.starts_with("kk-")
+    router.is_authorized_key(value)
 }
 
 fn api_error(status: StatusCode, code: &str, message: &str) -> Response {

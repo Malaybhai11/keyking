@@ -1,5 +1,12 @@
+import type { Metadata } from "next";
 import React from "react";
 import { Zap, Activity } from "lucide-react";
+
+export const metadata: Metadata = {
+  title: "Smart Routing & Quotas",
+  description: "Configure the SDK's Priority Ladder and see how quota tracking and circuit breakers handle provider rate limits and fallback.",
+  alternates: { canonical: "https://keyking.ledgion.in/docs/pro/sdk/routing" },
+};
 
 export default function SDKRoutingPage() {
  return (

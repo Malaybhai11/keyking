@@ -9,6 +9,7 @@ use futures::StreamExt;
 use serde_json::json;
 use std::sync::Arc;
 use std::time::Duration;
+use subtle::ConstantTimeEq;
 use tauri::Emitter;
 use uuid::Uuid;
 
@@ -22,6 +23,27 @@ fn now_secs() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs()
+}
+
+fn anthropic_completion_stream(
+    response: super::NormalizedResponse,
+) -> Option<impl futures::Stream<Item = Result<Event, std::convert::Infallible>>> {
+    let choice = response.choices.first()?;
+    let chunk = json!({
+        "id": response.id,
+        "object": "chat.completion.chunk",
+        "created": response.created,
+        "model": response.model,
+        "choices": [{
+            "index": choice.index,
+            "delta": { "content": choice.message.content },
+            "finish_reason": choice.finish_reason.as_deref().unwrap_or("stop")
+        }]
+    });
+    Some(futures::stream::iter([
+        Ok(Event::default().data(chunk.to_string())),
+        Ok(Event::default().data("[DONE]")),
+    ]))
 }
 
 fn extract_bearer(headers: &HeaderMap) -> Option<&str> {
@@ -486,11 +508,9 @@ impl ProxyRouter {
 
     pub fn is_authorized_key(&self, key: &str) -> bool {
         let clean = key.trim();
-        clean == self.system_key.as_str()
-            || clean == "kk-zero-config"
-            || clean.starts_with("kk-proj-")
-            || clean == "kk-codex-session"
-            || clean.starts_with("kk-")
+        bool::from(clean.as_bytes().ct_eq(self.system_key.as_bytes()))
+            || matches!(clean, "kk-zero-config" | "kk-codex-session")
+            || crate::proxy::context::parse_project_session_key(clean).is_some()
     }
 
     /// Resolve the vault data directory without holding the vault lock.
@@ -1036,6 +1056,11 @@ impl ProxyRouter {
                 let ant_result = self.anthropic.chat_custom(&self.client, req, &plaintext, &provider_url(provider)).await;
                 match ant_result {
                     Ok(resp) => {
+                        let total_tokens = resp.usage.total_tokens;
+                        let Some(stream) = anthropic_completion_stream(resp) else {
+                            self.circuit_breaker.record_failure(&key_entry.id).await;
+                            return Err(UpstreamFailure::next_key("Anthropic returned no choices".to_string()));
+                        };
                         let latency = start.elapsed().as_millis() as u64;
                         self.circuit_breaker.record_success(&key_entry.id).await;
                         self.emit_event(RoutingEvent {
@@ -1043,26 +1068,9 @@ impl ProxyRouter {
                             timestamp: now_secs(),
                             provider: provider.to_string(),
                             latency_ms: latency,
-                            tokens_used: resp.usage.total_tokens,
+                            tokens_used: total_tokens,
                             success: true,
                             error_msg: None,
-                        });
-                        let chunk = serde_json::json!({
-                            "id": resp.id,
-                            "object": "chat.completion.chunk",
-                            "created": resp.created,
-                            "model": resp.model,
-                            "choices": [{
-                                "index": 0,
-                                "delta": {
-                                    "content": resp.choices[0].message.content
-                                },
-                                "finish_reason": Some("stop")
-                            }]
-                        });
-                        let event_str = format!("data: {}\n\ndata: [DONE]\n\n", chunk.to_string());
-                        let stream = futures::stream::once(async move {
-                            Ok::<Event, std::convert::Infallible>(Event::default().data(event_str))
                         });
                         return Ok(Sse::new(stream).into_response());
                     }
@@ -1561,7 +1569,10 @@ impl ProxyRouter {
 
         let mut req = req;
         router.maybe_inject_context(provided_key, &mut req).await;
+        Self::route_chat(router, req).await
+    }
 
+    pub(super) async fn route_chat(router: Arc<Self>, req: NormalizedRequest) -> Response {
         let is_stream = req.stream.unwrap_or(false);
         let start = std::time::Instant::now();
         
@@ -1642,26 +1653,13 @@ impl ProxyRouter {
                 if primary_provider == "Anthropic" {
                     let ant_result = router.anthropic.chat(&router.client, &req, &env_key).await;
                     return match ant_result {
-                        Ok(resp) => {
-                            let chunk = serde_json::json!({
-                                "id": resp.id,
-                                "object": "chat.completion.chunk",
-                                "created": resp.created,
-                                "model": resp.model,
-                                "choices": [{
-                                    "index": 0,
-                                    "delta": {
-                                        "content": resp.choices[0].message.content
-                                    },
-                                    "finish_reason": Some("stop")
-                                }]
-                            });
-                            let event_str = format!("data: {}\n\ndata: [DONE]\n\n", chunk.to_string());
-                            let stream = futures::stream::once(async move {
-                                Ok::<Event, std::convert::Infallible>(Event::default().data(event_str))
-                            });
-                            Sse::new(stream).into_response()
-                        }
+                        Ok(resp) => match anthropic_completion_stream(resp) {
+                            Some(stream) => Sse::new(stream).into_response(),
+                            None => (
+                                StatusCode::BAD_GATEWAY,
+                                Json(json!({"error": "Anthropic returned no choices"})),
+                            ).into_response(),
+                        },
                         Err(e) => {
                             let status = match &e { AdapterError::ApiError { status, .. } => *status, _ => 500 };
                             (StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR), Json(json!({"error": format!("{}", e)}))).into_response()
@@ -1850,6 +1848,17 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[tokio::test]
+    async fn anthropic_completion_requires_a_choice() {
+        assert!(anthropic_completion_stream(crate::proxy::NormalizedResponse::default()).is_none());
+
+        let response = serde_json::from_value(json!({
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": "hello"}}]
+        })).unwrap();
+        let stream = anthropic_completion_stream(response).unwrap();
+        assert_eq!(stream.count().await, 2);
+    }
+
     #[test]
     fn strips_reasoning_content_for_providers_that_reject_unknown_fields() {
         let messages = vec![json!({
@@ -1966,6 +1975,9 @@ mod tests {
         assert!(router.is_authorized_key("kk-codex-session"));
         assert!(!router.is_authorized_key("invalid-key-xyz"));
         assert!(!router.is_authorized_key("Bearer fake"));
+        assert!(!router.is_authorized_key("kk-secret-system-key-124"));
+        assert!(!router.is_authorized_key("kk-proj-"));
+        assert!(!router.is_authorized_key("kk-unknown"));
     }
 
     #[tokio::test]

@@ -1,5 +1,12 @@
+import type { Metadata } from "next";
 import React from "react";
 import { Activity } from "lucide-react";
+
+export const metadata: Metadata = {
+  title: "Rate Limits & Bypassing",
+  description: "Learn how KeyKing handles HTTP 429 responses, tracks provider capacity, and falls back when a provider hits its rate limit.",
+  alternates: { canonical: "https://keyking.ledgion.in/docs/pro/rate-limits" },
+};
 
 export default function RateLimitsPage() {
  return (

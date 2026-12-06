@@ -1,5 +1,12 @@
+import type { Metadata } from "next";
 import React from "react";
 import { Terminal, Database, Server, Zap, Lock } from "lucide-react";
+
+export const metadata: Metadata = {
+  title: "KeyKing Pro — Desktop Proxy & Serverless SDK",
+  description: "Explore the KeyKing Pro desktop proxy and serverless SDK, and learn how priority routing sends requests through your preferred providers and fallback models.",
+  alternates: { canonical: "https://keyking.ledgion.in/docs/pro" },
+};
 
 export default function ProDocsPage() {
  return (

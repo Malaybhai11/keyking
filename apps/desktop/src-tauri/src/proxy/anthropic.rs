@@ -62,6 +62,13 @@ fn retain_latest_reasoning_only(messages: &mut [serde_json::Value]) {
     }
 }
 
+fn openai_tool_id(id: &str) -> &str {
+    match id.strip_prefix("toolu_") {
+        Some(openai_id) if openai_id.starts_with("call_") => openai_id,
+        _ => id,
+    }
+}
+
 /// Converts Anthropic message content blocks into OpenAI-compatible chat
 /// messages. Thinking-capable providers require their reasoning from an
 /// assistant tool-call turn to be included when its tool result is submitted.
@@ -96,10 +103,8 @@ fn translate_anthropic_messages(msgs: &[serde_json::Value]) -> Vec<serde_json::V
                     // own blocks from text/tool_calls and never reads this field,
                     // so no unsigned thinking is ever forwarded upstream.
                 } else if ctype == "tool_use" {
-                    let mut id = item.get("id").and_then(|i| i.as_str()).unwrap_or("").to_string();
-                    if id.starts_with("toolu_call_") {
-                        id = id.replace("toolu_", "");
-                    }
+                    let id = item.get("id").and_then(|i| i.as_str()).unwrap_or("");
+                    let id = openai_tool_id(id);
                     let name = item.get("name").cloned().unwrap_or_default();
                     let input = item.get("input").cloned().unwrap_or(json!({}));
                     tool_calls.push(json!({
@@ -112,10 +117,8 @@ fn translate_anthropic_messages(msgs: &[serde_json::Value]) -> Vec<serde_json::V
                     }));
                 } else if ctype == "tool_result" {
                     is_tool_result = true;
-                    let mut tool_use_id = item.get("tool_use_id").and_then(|t| t.as_str()).unwrap_or("").to_string();
-                    if tool_use_id.starts_with("toolu_call_") {
-                        tool_use_id = tool_use_id.replace("toolu_", "");
-                    }
+                    let tool_use_id = item.get("tool_use_id").and_then(|t| t.as_str()).unwrap_or("");
+                    let tool_use_id = openai_tool_id(tool_use_id);
                     let content = stringify_tool_result_content(item.get("content"));
                     messages.push(json!({
                         "role": "tool",
@@ -287,27 +290,19 @@ pub async fn handle_anthropic_messages(
     }
 
     if !stream {
-        // Make a non-streaming request via the internal endpoint
-        let client = reqwest::Client::new();
-        let self_url = "http://127.0.0.1:8787/v1/chat/completions";
-        let system_key = router.system_key.as_str();
-        
-        let response = match client.post(self_url)
-            .header("Authorization", format!("Bearer {}", system_key))
-            .json(&normalized)
-            .send().await
-        {
-            Ok(res) => res,
-            Err(e) => return (StatusCode::BAD_GATEWAY, format!("Failed internal proxy: {}", e)).into_response(),
-        };
-        
+        let response = ProxyRouter::route_chat(router, normalized).await;
         if !response.status().is_success() {
-            let status = response.status();
-            let text = response.text().await.unwrap_or_default();
-            return (status, text).into_response();
+            return response;
         }
-        
-        let openai_resp: serde_json::Value = response.json().await.unwrap_or_else(|_| json!({}));
+
+        let openai_resp: serde_json::Value = match axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .ok()
+            .and_then(|body| serde_json::from_slice(&body).ok())
+        {
+            Some(response) => response,
+            None => return (StatusCode::BAD_GATEWAY, "Invalid response from the chat router").into_response(),
+        };
         let upstream_message = &openai_resp["choices"][0]["message"];
         let content = upstream_message["content"].as_str().unwrap_or("");
         
@@ -883,8 +878,46 @@ pub async fn handle_anthropic_messages(
 
 #[cfg(test)]
 mod tests {
-    use super::translate_anthropic_messages;
+    use super::{handle_anthropic_messages, translate_anthropic_messages};
     use serde_json::json;
+
+    #[tokio::test]
+    async fn non_streaming_request_uses_the_router_without_a_listener() {
+        use axum::{extract::State, http::{HeaderMap, StatusCode}, Json};
+        use std::sync::Arc;
+
+        // Exercise the empty-vault path without sending any provider requests.
+        if std::env::var("KEYKING_DEV_KEY").is_ok_and(|key| !key.is_empty()) {
+            return;
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let vault = crate::vault::Vault::new(dir.path().to_path_buf());
+        let state = Arc::new(crate::commands::VaultState::new(vault));
+        let router = Arc::new(crate::proxy::router::ProxyRouter::new(
+            state,
+            Arc::new("test-system-key".to_string()),
+            None,
+        ));
+
+        let mut headers = HeaderMap::new();
+        headers.insert("x-api-key", "test-system-key".parse().unwrap());
+        let response = handle_anthropic_messages(
+            State(router),
+            headers,
+            Json(json!({
+                "model": "claude-sonnet-4-6",
+                "messages": [{"role": "user", "content": "hello"}],
+                "max_tokens": 12
+            })),
+        ).await;
+
+        assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+        let body = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
+        let parsed: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(parsed["error"], "All routing targets failed");
+        assert!(!parsed["attempts"].as_array().unwrap().is_empty());
+    }
 
     #[test]
     fn preserves_thinking_for_assistant_tool_call_history() {
@@ -917,6 +950,31 @@ mod tests {
         assert_eq!(translated[0]["tool_calls"][0]["id"], "call_01");
         assert_eq!(translated[1]["role"], "tool");
         assert_eq!(translated[1]["tool_call_id"], "call_01");
+    }
+
+    #[test]
+    fn removes_only_the_wrapper_from_openai_tool_ids() {
+        let translated = translate_anthropic_messages(&[
+            json!({
+                "role": "assistant",
+                "content": [
+                    {"type": "tool_use", "id": "toolu_call_part_toolu_end", "name": "lookup"},
+                    {"type": "tool_use", "id": "toolu_native", "name": "lookup"}
+                ]
+            }),
+            json!({
+                "role": "user",
+                "content": [
+                    {"type": "tool_result", "tool_use_id": "toolu_call_part_toolu_end", "content": "one"},
+                    {"type": "tool_result", "tool_use_id": "toolu_native", "content": "two"}
+                ]
+            }),
+        ]);
+
+        assert_eq!(translated[0]["tool_calls"][0]["id"], "call_part_toolu_end");
+        assert_eq!(translated[0]["tool_calls"][1]["id"], "toolu_native");
+        assert_eq!(translated[1]["tool_call_id"], "call_part_toolu_end");
+        assert_eq!(translated[2]["tool_call_id"], "toolu_native");
     }
 
     #[test]

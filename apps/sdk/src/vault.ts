@@ -5,6 +5,9 @@ const VAULT_PREFIX = "KK_VAULT_";
 const SALT_LENGTH = 32;
 const NONCE_LENGTH = 12;
 const AUTH_TAG_LENGTH = 16;
+// Must stay in lock-step with the desktop app's export_vault (commands.rs).
+// The wire format has no version byte, so changing this number silently breaks
+// every previously exported vault — raising it requires a versioned header first.
 const PBKDF2_ITERATIONS = 100_000;
 const KEY_LENGTH = 32;
 
@@ -102,7 +105,8 @@ export async function decryptVault(vaultString: string, password: string): Promi
       typeof (entry as Record<string, unknown>).provider !== "string" ||
       typeof (entry as Record<string, unknown>).key !== "string"
     ) {
-      throw new VaultDecryptionError(`Invalid vault entry: expected {provider: string, key: string}, got ${JSON.stringify(entry)}`);
+      // Never echo the entry: it may hold a real API key.
+      throw new VaultDecryptionError(`Invalid vault entry at index ${validated.length}: expected {provider: string, key: string}`);
     }
     validated.push({
       provider: (entry as Record<string, unknown>).provider as string,

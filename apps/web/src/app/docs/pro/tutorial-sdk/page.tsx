@@ -1,5 +1,12 @@
+import type { Metadata } from "next";
 import React from "react";
 import { Package } from "lucide-react";
+
+export const metadata: Metadata = {
+  title: "SDK Integration Tutorial",
+  description: "Follow step-by-step instructions to install the KeyKing SDK, configure your encrypted vault, and send your first request from a serverless app.",
+  alternates: { canonical: "https://keyking.ledgion.in/docs/pro/tutorial-sdk" },
+};
 
 export default function TutorialSDKPage() {
  return (

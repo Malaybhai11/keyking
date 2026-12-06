@@ -1,5 +1,12 @@
+import type { Metadata } from "next";
 import React from "react";
 import { GitMerge } from "lucide-react";
+
+export const metadata: Metadata = {
+  title: "System Architecture",
+  description: "See how KeyKing's local Rust proxy, encrypted key vault, and priority routing work together to handle AI requests.",
+  alternates: { canonical: "https://keyking.ledgion.in/docs/pro/architecture" },
+};
 
 export default function ArchitecturePage() {
  return (

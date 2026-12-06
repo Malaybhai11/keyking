@@ -1,5 +1,12 @@
+import type { Metadata } from "next";
 import React from "react";
 import { Terminal, Shield } from "lucide-react";
+
+export const metadata: Metadata = {
+  title: "Client Initialization",
+  description: "Initialize the KeyKing SDK client with an encrypted vault, a vault password, and routing rules for provider and model fallback.",
+  alternates: { canonical: "https://keyking.ledgion.in/docs/pro/sdk/client" },
+};
 
 export default function SDKClientPage() {
  return (

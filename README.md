@@ -1,14 +1,22 @@
-<div align="center">
-  <img src="apps/web/public/finalKK.png" alt="KeyKing AI logo" width="160" />
-
 # KeyKing AI
 
-**The local AI gateway that securely manages your AI API keys.**
+**Route Claude Code, Codex, and OpenAI-compatible apps through one local AI gateway with encrypted API keys and automatic provider fallback.**
 
-Store provider keys in an encrypted local vault. Use one OpenAI-compatible endpoint. Automatically fail over between providers and models.
+[Website](https://keyking.ledgion.in) · [Documentation](https://keyking.ledgion.in/docs) · [Desktop downloads](https://github.com/Malaybhai11/keyking/releases/latest)
 
-[Website](https://keyking.ledgion.in) · [Documentation](https://keyking.ledgion.in/docs) · [Download](https://github.com/Malaybhai11/keyking/releases/latest) · [Security model](https://keyking.ledgion.in/security)
-</div>
+![A KeyKing SDK request hits a simulated HTTP 429 on its primary route and streams from the backup](docs/media/keyking-failover.gif)
+
+The demo shows a recorded [SDK failover test](apps/sdk/test/failover.test.ts) scenario with mocked providers. The SDK can switch routes before the first response chunk reaches the client.
+
+## Install the desktop gateway
+
+On macOS or Linux:
+
+```bash
+curl -fsSL https://keyking.ledgion.in/install.sh | bash
+```
+
+On Windows, download the installer from [GitHub Releases](https://github.com/Malaybhai11/keyking/releases/latest).
 
 ## Why KeyKing AI?
 
@@ -20,21 +28,9 @@ Store provider keys in an encrypted local vault. Use one OpenAI-compatible endpo
 - **Multiple providers** — route user-supplied credentials for OpenAI, Anthropic, Groq, Gemini, Mistral, and others.
 - **Serverless option** — use the TypeScript `keyking-sdk` with an exported encrypted vault.
 
-> KeyKing AI is a gateway, not an LLM provider. It does not create unlimited third-party tokens. You bring the credentials and quotas you are authorized to use.
+Bring your own provider credentials and quotas.
 
-## Install the desktop gateway
-
-macOS / Linux:
-
-```bash
-curl -fsSL https://keyking.ledgion.in/install.sh | bash
-```
-
-Windows and packaged desktop releases:
-
-```text
-https://github.com/Malaybhai11/keyking/releases/latest
-```
+## Connect an OpenAI-compatible client
 
 Start the local proxy, then point an OpenAI-compatible client at KeyKing:
 
@@ -116,4 +112,6 @@ Read the [full security explanation](https://keyking.ledgion.in/security) and re
 
 Issues and pull requests are welcome. Please avoid including real credentials, vault passwords, or private request content in reports and test fixtures.
 
-<div align="center"><strong>KeyKing AI — your AI keys, one local endpoint, automatic fallback.</strong></div>
+## License
+
+[MIT](LICENSE). See the [third-party notices](THIRD_PARTY_NOTICES.md) for the provider catalog attribution.

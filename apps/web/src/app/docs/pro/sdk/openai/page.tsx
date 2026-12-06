@@ -1,5 +1,12 @@
+import type { Metadata } from "next";
 import React from "react";
 import { Cpu } from "lucide-react";
+
+export const metadata: Metadata = {
+  title: "OpenAI Wrapper & Translation",
+  description: "Use KeyKing's OpenAI-compatible client wrapper to send familiar chat completion requests and translate them for other providers.",
+  alternates: { canonical: "https://keyking.ledgion.in/docs/pro/sdk/openai" },
+};
 
 export default function SDKOpenAIPage() {
  return (
