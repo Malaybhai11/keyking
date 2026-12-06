@@ -690,35 +690,88 @@ pub async fn clear_session(state: tauri::State<'_, SharedVault>) -> Result<(), S
     Ok(())
 }
 
+const OFFLINE_LEASE_DURATION_SECS: u64 = 7 * 24 * 60 * 60;
+const OFFLINE_LEASE_FILE: &str = "offline_lease.json";
+const OFFLINE_LEASE_REQUIRED_FILE: &str = "offline_lease_required";
+
+#[derive(Serialize, Deserialize)]
+struct OfflineLease {
+    last_verified_online: u64,
+}
+
+fn offline_lease_is_valid(data_dir: &std::path::Path, now: u64) -> bool {
+    match std::fs::read(data_dir.join(OFFLINE_LEASE_FILE)) {
+        Ok(content) => serde_json::from_slice::<OfflineLease>(&content)
+            .ok()
+            .and_then(|lease| now.checked_sub(lease.last_verified_online))
+            .is_some_and(|age| age <= OFFLINE_LEASE_DURATION_SECS),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            [OFFLINE_LEASE_REQUIRED_FILE, "vault.json", "auth_session.json"]
+                .iter()
+                .all(|file| matches!(data_dir.join(file).try_exists(), Ok(false)))
+        }
+        Err(_) => false,
+    }
+}
+
 #[tauri::command]
 pub async fn update_lease(state: tauri::State<'_, SharedVault>) -> Result<(), String> {
     let vault = state.vault.lock().await;
-    let path = vault.data_dir.join("offline_lease.json");
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
-    let content = serde_json::json!({ "last_verified_online": now });
-    std::fs::write(&path, content.to_string()).map_err(|e| e.to_string())?;
-    Ok(())
+    let last_verified_online = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|error| error.to_string())?
+        .as_secs();
+    let content = serde_json::to_vec(&OfflineLease { last_verified_online })
+        .map_err(|error| error.to_string())?;
+
+    std::fs::write(vault.data_dir.join(OFFLINE_LEASE_REQUIRED_FILE), [])
+        .map_err(|error| error.to_string())?;
+    std::fs::write(vault.data_dir.join(OFFLINE_LEASE_FILE), content)
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
 pub async fn check_lease(state: tauri::State<'_, SharedVault>) -> Result<bool, String> {
     let vault = state.vault.lock().await;
-    let path = vault.data_dir.join("offline_lease.json");
-    if path.exists() {
-        let content = std::fs::read_to_string(&path).unwrap_or_default();
-        if let Ok(json) = serde_json::from_str::<serde_json::Value>(&content) {
-            if let Some(last) = json.get("last_verified_online").and_then(|v| v.as_u64()) {
-                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
-                // 7 days = 7 * 24 * 60 * 60 = 604800 seconds
-                return Ok(now - last <= 604800);
-            }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|error| error.to_string())?
+        .as_secs();
+    Ok(offline_lease_is_valid(&vault.data_dir, now))
+}
+
+#[cfg(test)]
+mod offline_lease_tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn missing_lease_is_allowed_only_for_new_installations() {
+        let dir = tempdir().unwrap();
+        assert!(offline_lease_is_valid(dir.path(), 1));
+
+        for file in [OFFLINE_LEASE_REQUIRED_FILE, "vault.json", "auth_session.json"] {
+            let record = dir.path().join(file);
+            std::fs::write(&record, []).unwrap();
+            assert!(!offline_lease_is_valid(dir.path(), 1), "{file}");
+            std::fs::remove_file(record).unwrap();
         }
-        // Lease file exists but is corrupt — allow through
-        return Ok(true);
     }
-    // No lease file = fresh install, never been online-verified yet.
-    // Allow through so the user can sign in for the first time.
-    Ok(true)
+
+    #[test]
+    fn lease_requires_a_valid_timestamp_inside_the_offline_window() {
+        let dir = tempdir().unwrap();
+        let lease_file = dir.path().join(OFFLINE_LEASE_FILE);
+        let lease = OfflineLease { last_verified_online: 100 };
+        std::fs::write(&lease_file, serde_json::to_vec(&lease).unwrap()).unwrap();
+
+        assert!(!offline_lease_is_valid(dir.path(), 99));
+        assert!(offline_lease_is_valid(dir.path(), 100 + OFFLINE_LEASE_DURATION_SECS));
+        assert!(!offline_lease_is_valid(dir.path(), 101 + OFFLINE_LEASE_DURATION_SECS));
+
+        std::fs::write(&lease_file, b"invalid").unwrap();
+        assert!(!offline_lease_is_valid(dir.path(), 100));
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
