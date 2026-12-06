@@ -513,16 +513,9 @@ pub async fn add_key(
     provider: String,
     plaintext_key: String,
 ) -> Result<StoredKeyEntry, String> {
-    let mut vault = state.vault.lock().await;
-    let mut entry = vault.add_key(&provider, &plaintext_key).map_err(|e| e.to_string())?;
-    drop(vault);
-
     let is_valid = check_key(&provider, &plaintext_key).await.unwrap_or(false);
-
     let mut vault = state.vault.lock().await;
-    vault.set_key_validity(&entry.id, is_valid);
-    entry.is_valid = is_valid;
-    Ok(entry)
+    vault.add_key(&provider, &plaintext_key, is_valid).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

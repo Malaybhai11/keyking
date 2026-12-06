@@ -34,7 +34,12 @@ impl Vault {
         Self { entries, data_dir }
     }
     
-    pub fn add_key(&mut self, provider: &str, plaintext: &str) -> Result<StoredKeyEntry, crypto::VaultError> {
+    pub fn add_key(
+        &mut self,
+        provider: &str,
+        plaintext: &str,
+        is_valid: bool,
+    ) -> Result<StoredKeyEntry, crypto::VaultError> {
         let encrypted = crypto::encrypt_key(plaintext)?;
         
         let masked = if plaintext.len() > 8 {
@@ -49,7 +54,7 @@ impl Vault {
             encrypted_key: encrypted,
             masked_key: masked,
             added_at: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs(),
-            is_valid: true,
+            is_valid,
         };
         
         self.entries.push(entry.clone());
@@ -95,5 +100,25 @@ impl Vault {
         if let Ok(json) = serde_json::to_string_pretty(&self.entries) {
             let _ = fs::write(&vault_path, json);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Vault;
+
+    #[test]
+    fn persists_new_keys_with_their_validated_status() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut vault = Vault::new(dir.path().to_path_buf());
+        let invalid = vault.add_key("OpenAI", "fake-key", false).unwrap();
+        let valid = vault.add_key("Groq", "other-fake-key", true).unwrap();
+
+        let reloaded = Vault::new(dir.path().to_path_buf()).list_keys();
+        assert_eq!(reloaded.len(), 2);
+        assert_eq!(reloaded[0].id, invalid.id);
+        assert!(!reloaded[0].is_valid);
+        assert_eq!(reloaded[1].id, valid.id);
+        assert!(reloaded[1].is_valid);
     }
 }
