@@ -64,29 +64,22 @@ async function getMinAllowedVersion(distinctId: string): Promise<string> {
 
 export async function GET(req: NextRequest) {
   const clientVersion = req.headers.get('x-app-version');
-  const userEmail = req.headers.get('x-user-email') || 'anonymous_desktop';
-
   if (!clientVersion) {
-    return NextResponse.json({ allowed: false, reason: "Missing version" }, { status: 400 });
+    return NextResponse.json({ allowed: false, reason: 'Missing version' }, { status: 400 });
   }
 
-  try {
-    const normalizedClientVersion = normalizeVersion(clientVersion);
-    if (!normalizedClientVersion) {
-      return NextResponse.json({ allowed: true, reason: 'Valid' });
-    }
-
-    const minVersion = await getMinAllowedVersion(userEmail);
-    const normalizedMinVersion = normalizeVersion(minVersion) || SAFE_MIN_ALLOWED_VERSION;
-
-    const isAllowed = semver.gte(normalizedClientVersion, normalizedMinVersion);
-
-    return NextResponse.json({ 
-      allowed: isAllowed,
-      reason: isAllowed ? "Valid" : "Update required" 
-    });
-  } catch (error) {
-    console.error("Error evaluating PostHog feature flag:", error);
-    return NextResponse.json({ allowed: true, reason: "Valid" });
+  const normalizedClientVersion = semver.valid(clientVersion);
+  if (!normalizedClientVersion) {
+    return NextResponse.json({ allowed: false, reason: 'Invalid version format' }, { status: 400 });
   }
+
+  const userEmail = req.headers.get('x-user-email') || 'anonymous_desktop';
+  const minVersion = await getMinAllowedVersion(userEmail);
+  const normalizedMinVersion = normalizeVersion(minVersion) || SAFE_MIN_ALLOWED_VERSION;
+  const isAllowed = semver.gte(normalizedClientVersion, normalizedMinVersion);
+
+  return NextResponse.json({
+    allowed: isAllowed,
+    reason: isAllowed ? 'Valid' : 'Update required',
+  });
 }
