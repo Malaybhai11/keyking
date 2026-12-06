@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { routeRequest } from "../src/router.js";
 import { ProviderError } from "../src/types.js";
-import { mockFetch, sseBody, sseResponse, userReq, cfg, vault, collect, accumulateToolCalls } from "./helpers.js";
+import { mockFetch, sseBody, sseResponse, controlledSSE, userReq, cfg, vault, collect, accumulateToolCalls } from "./helpers.js";
 
 const start = (usage: Record<string, number> = { input_tokens: 25, output_tokens: 1 }) => ({
   event: "message_start",
@@ -48,6 +48,36 @@ describe("real Anthropic streaming (B)", () => {
     expect(last.usage).toEqual({ prompt_tokens: 25, completion_tokens: 15, total_tokens: 40 });
     expect(last._keyking).toMatchObject({ provider: "Anthropic", model: "claude-3-5-sonnet-20241022", requested_model: "claude-3-5-sonnet" });
     expect(chunks.every((c) => c.model === "claude-3-5-sonnet-20241022")).toBe(true);
+  });
+
+  it("yields a text delta while the Anthropic response is still open", async () => {
+    const upstream = controlledSSE();
+    const { calls } = mockFetch(() => upstream.response);
+    upstream.push(sseBody([
+      start(),
+      blockStart(0, { type: "text", text: "" }),
+      blockDelta(0, { type: "text_delta", text: "first" }),
+    ]));
+
+    const gen = await routeRequest(
+      userReq({ model: "claude-3-5-sonnet", stream: true }),
+      vault(["Anthropic", "sk-ant-test"]),
+      cfg(),
+    ) as AsyncGenerator;
+    expect(calls[0].body.stream).toBe(true);
+    expect((await gen.next()).value.choices[0].delta.role).toBe("assistant");
+    expect((await gen.next()).value.choices[0].delta.content).toBe("first");
+    expect(upstream.state.closed).toBe(false);
+
+    upstream.push(sseBody([
+      blockDelta(0, { type: "text_delta", text: " second" }),
+      blockStop(0),
+      msgDelta("end_turn"),
+      stop,
+    ]));
+    upstream.close();
+    const rest = await collect(gen);
+    expect(rest.map((chunk) => chunk.choices[0]?.delta.content ?? "").join("")).toBe(" second");
   });
 
   it("two tool_use blocks → tool_calls deltas indexed 0,1 (tool calls only) that assemble into valid JSON", async () => {
