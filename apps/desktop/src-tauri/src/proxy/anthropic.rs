@@ -62,6 +62,13 @@ fn retain_latest_reasoning_only(messages: &mut [serde_json::Value]) {
     }
 }
 
+fn openai_tool_id(id: &str) -> &str {
+    match id.strip_prefix("toolu_") {
+        Some(openai_id) if openai_id.starts_with("call_") => openai_id,
+        _ => id,
+    }
+}
+
 /// Converts Anthropic message content blocks into OpenAI-compatible chat
 /// messages. Thinking-capable providers require their reasoning from an
 /// assistant tool-call turn to be included when its tool result is submitted.
@@ -96,10 +103,8 @@ fn translate_anthropic_messages(msgs: &[serde_json::Value]) -> Vec<serde_json::V
                     // own blocks from text/tool_calls and never reads this field,
                     // so no unsigned thinking is ever forwarded upstream.
                 } else if ctype == "tool_use" {
-                    let mut id = item.get("id").and_then(|i| i.as_str()).unwrap_or("").to_string();
-                    if id.starts_with("toolu_call_") {
-                        id = id.replace("toolu_", "");
-                    }
+                    let id = item.get("id").and_then(|i| i.as_str()).unwrap_or("");
+                    let id = openai_tool_id(id);
                     let name = item.get("name").cloned().unwrap_or_default();
                     let input = item.get("input").cloned().unwrap_or(json!({}));
                     tool_calls.push(json!({
@@ -112,10 +117,8 @@ fn translate_anthropic_messages(msgs: &[serde_json::Value]) -> Vec<serde_json::V
                     }));
                 } else if ctype == "tool_result" {
                     is_tool_result = true;
-                    let mut tool_use_id = item.get("tool_use_id").and_then(|t| t.as_str()).unwrap_or("").to_string();
-                    if tool_use_id.starts_with("toolu_call_") {
-                        tool_use_id = tool_use_id.replace("toolu_", "");
-                    }
+                    let tool_use_id = item.get("tool_use_id").and_then(|t| t.as_str()).unwrap_or("");
+                    let tool_use_id = openai_tool_id(tool_use_id);
                     let content = stringify_tool_result_content(item.get("content"));
                     messages.push(json!({
                         "role": "tool",
@@ -917,6 +920,31 @@ mod tests {
         assert_eq!(translated[0]["tool_calls"][0]["id"], "call_01");
         assert_eq!(translated[1]["role"], "tool");
         assert_eq!(translated[1]["tool_call_id"], "call_01");
+    }
+
+    #[test]
+    fn removes_only_the_wrapper_from_openai_tool_ids() {
+        let translated = translate_anthropic_messages(&[
+            json!({
+                "role": "assistant",
+                "content": [
+                    {"type": "tool_use", "id": "toolu_call_part_toolu_end", "name": "lookup"},
+                    {"type": "tool_use", "id": "toolu_native", "name": "lookup"}
+                ]
+            }),
+            json!({
+                "role": "user",
+                "content": [
+                    {"type": "tool_result", "tool_use_id": "toolu_call_part_toolu_end", "content": "one"},
+                    {"type": "tool_result", "tool_use_id": "toolu_native", "content": "two"}
+                ]
+            }),
+        ]);
+
+        assert_eq!(translated[0]["tool_calls"][0]["id"], "call_part_toolu_end");
+        assert_eq!(translated[0]["tool_calls"][1]["id"], "toolu_native");
+        assert_eq!(translated[1]["tool_call_id"], "call_part_toolu_end");
+        assert_eq!(translated[2]["tool_call_id"], "toolu_native");
     }
 
     #[test]
