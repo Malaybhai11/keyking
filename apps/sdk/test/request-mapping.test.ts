@@ -43,6 +43,11 @@ describe("toAnthropicRequest audit (B)", () => {
     expect(body.stream).toBe(true);
   });
 
+  it("routes the legacy Sonnet 4 alias to Anthropic's supported replacement", () => {
+    expect(toAnthropicRequest(userReq({ model: "claude-sonnet-4" })).model).toBe("claude-sonnet-4-6");
+    expect(toAnthropicRequest(userReq({ model: "claude-sonnet-5" })).model).toBe("claude-sonnet-5");
+  });
+
   it("always sets max_tokens (Anthropic requires it); honours the caller's value", () => {
     expect(toAnthropicRequest(userReq({ model: "claude-3-5-sonnet" })).max_tokens).toBeGreaterThan(0);
     expect(toAnthropicRequest(userReq({ model: "claude-3-5-sonnet", max_tokens: 77 })).max_tokens).toBe(77);

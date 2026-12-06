@@ -349,7 +349,7 @@ function mapToGroqModel(model: string): string | null {
 const ANTHROPIC_MODEL_MAP: Record<string, string> = {
   "gpt-4o": "claude-3-7-sonnet-20250219",
   "gpt-4": "claude-3-5-sonnet-20241022",
-  "claude-sonnet-4": "claude-3-7-sonnet-20250219",
+  "claude-sonnet-4": "claude-sonnet-4-6",
   "claude-3-5-sonnet": "claude-3-5-sonnet-20241022",
   // Lightweight tier, mirrors GROQ_MODEL_MAP's "gpt-3.5-turbo" -> llama-3.1-8b-instant
   // below. Callers (e.g. voice/clarity.rs's Clarity Pass) use "gpt-3.5-turbo" as the
