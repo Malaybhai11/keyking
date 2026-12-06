@@ -878,8 +878,46 @@ pub async fn handle_anthropic_messages(
 
 #[cfg(test)]
 mod tests {
-    use super::translate_anthropic_messages;
+    use super::{handle_anthropic_messages, translate_anthropic_messages};
     use serde_json::json;
+
+    #[tokio::test]
+    async fn non_streaming_request_uses_the_router_without_a_listener() {
+        use axum::{extract::State, http::{HeaderMap, StatusCode}, Json};
+        use std::sync::Arc;
+
+        // Exercise the empty-vault path without sending any provider requests.
+        if std::env::var("KEYKING_DEV_KEY").is_ok_and(|key| !key.is_empty()) {
+            return;
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let vault = crate::vault::Vault::new(dir.path().to_path_buf());
+        let state = Arc::new(crate::commands::VaultState::new(vault));
+        let router = Arc::new(crate::proxy::router::ProxyRouter::new(
+            state,
+            Arc::new("test-system-key".to_string()),
+            None,
+        ));
+
+        let mut headers = HeaderMap::new();
+        headers.insert("x-api-key", "test-system-key".parse().unwrap());
+        let response = handle_anthropic_messages(
+            State(router),
+            headers,
+            Json(json!({
+                "model": "claude-sonnet-4-6",
+                "messages": [{"role": "user", "content": "hello"}],
+                "max_tokens": 12
+            })),
+        ).await;
+
+        assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+        let body = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
+        let parsed: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(parsed["error"], "All routing targets failed");
+        assert!(!parsed["attempts"].as_array().unwrap().is_empty());
+    }
 
     #[test]
     fn preserves_thinking_for_assistant_tool_call_history() {
