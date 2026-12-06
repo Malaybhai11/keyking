@@ -1349,7 +1349,10 @@ impl ProxyRouter {
 
         let mut req = req;
         router.maybe_inject_context(provided_key, &mut req).await;
+        Self::route_chat(router, req).await
+    }
 
+    pub(super) async fn route_chat(router: Arc<Self>, req: NormalizedRequest) -> Response {
         let is_stream = req.stream.unwrap_or(false);
         let start = std::time::Instant::now();
         
