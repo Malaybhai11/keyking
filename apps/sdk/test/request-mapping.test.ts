@@ -1,8 +1,19 @@
 import { describe, it, expect } from "vitest";
-import { toAnthropicRequest, fromAnthropicResponse } from "../src/router.js";
+import { resolveProvider, toAnthropicRequest, fromAnthropicResponse } from "../src/router.js";
 import { userReq } from "./helpers.js";
 
 const tools = [{ type: "function" as const, function: { name: "get_weather", description: "Weather", parameters: { type: "object", properties: { city: { type: "string" } } } } }];
+
+describe("default provider routing", () => {
+  it.each([
+    ["gpt-5", "OpencodeZen"],
+    ["GPT-5-mini", "OpencodeZen"],
+    ["gpt-5.5", "Lumos"],
+    ["gpt-4o", "OpenAI"],
+  ])("routes %s to %s", (model, provider) => {
+    expect(resolveProvider(model)).toBe(provider);
+  });
+});
 
 describe("toAnthropicRequest audit (B)", () => {
   it("extracts system, maps tools, tool_choice, assistant tool_calls history and tool results", () => {
