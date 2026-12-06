@@ -1,15 +1,21 @@
-from fastapi import FastAPI, Depends, HTTPException, Request
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
-from app.routers import machines, quota, anomaly, billing
 import os
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from app.routers import machines, quota, anomaly, billing
 
 app = FastAPI(title="Key King Control Plane", version="0.1.0")
 
+cors_origins = [
+    origin
+    for value in os.getenv("CORS_ALLOWED_ORIGINS", "").split(",")
+    if (origin := value.strip()) and origin != "*"
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=cors_origins,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
