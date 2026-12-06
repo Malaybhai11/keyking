@@ -9,7 +9,7 @@ import { listProjects, findProjectForPath, registerProject, deleteProject } from
 import { listProjectArtifacts, saveArtifact, deleteArtifact } from "./artifacts.js";
 import { syncOpencodeConfig } from "./opencode.js";
 import { launchHarness } from "./harness.js";
-import { printHandoffTimeline, sealSession, listLiveSessions, readHandoffSettings } from "./handoff.js";
+import { printHandoffTimeline, readHandoffGateway, sealListedSession, listLiveSessions, readHandoffSettings } from "./handoff.js";
 
 export async function main(args = process.argv.slice(2)) {
   const command = args[0];
@@ -60,15 +60,20 @@ export async function main(args = process.argv.slice(2)) {
     const sub = args[1];
 
     if (sub === "seal") {
-      const live = (await listLiveSessions()).filter((s) => !project || s.project_id === project.id);
+      if (!project) {
+        logWarn("No KeyKing workspace registered for this directory.");
+        return;
+      }
+      const gateway = readHandoffGateway();
+      const live = (await listLiveSessions(gateway)).filter((s) => s.project_id === project.id);
       if (!live.length) {
         logWarn("No live session to seal in this workspace.");
         return;
       }
       for (const s of live) {
-        const record = await sealSession(s.session_key, "manual");
+        const record = await sealListedSession(gateway, s.id);
         if (record) {
-          logSuccess(`Sealed ${s.harness} session — ${record.commits?.length || 0} commits, ${record.turn_count} turns.`);
+          logSuccess(`Sealed ${s.harness} session — ${record.commit_count} commits, ${record.turn_count} turns.`);
         } else {
           logWarn(`Session ${s.harness} had nothing worth handing off.`);
         }
@@ -82,7 +87,7 @@ export async function main(args = process.argv.slice(2)) {
       console.log(`  Enabled:            ${settings.enabled ? "yes" : "no"}`);
       console.log(`  LLM summaries:      ${settings.llm_summary_enabled ? `yes (${settings.summary_model})` : "no (deterministic capture only)"}`);
       console.log(`  Capture objective:  ${settings.capture_objective ? "yes" : "no"}`);
-      console.log(`  Replayed per session: ${settings.replay_count}`);
+      console.log(`  Automatic replay:   ${settings.replay_enabled ? `yes (up to ${settings.replay_count} handoffs)` : "no"}`);
       console.log(`  Idle seal timeout:  ${Math.round(settings.idle_timeout_secs / 60)} min`);
       logInfo("Change these in the KeyKing desktop app under Context Manager → Handoffs.");
       return;

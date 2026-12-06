@@ -101,7 +101,9 @@ async fn start_proxy(handle: tauri::AppHandle, vault_state: Arc<VaultState>, sys
 
     let actual_port = listener.local_addr().unwrap().port();
     println!("Key King proxy running on port {}", actual_port);
-    router.bound_port.store(actual_port, std::sync::atomic::Ordering::Relaxed);
+    if let Err(error) = router.publish_handoff_gateway(actual_port).await {
+        eprintln!("[KeyKing:Handoff] Could not publish local CLI connection: {error}");
+    }
 
     // Idle sweeper: seals sessions whose wrapper never reported an exit (crash,
     // kill -9, or a client that connected to the gateway directly).

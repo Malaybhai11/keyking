@@ -41,13 +41,15 @@ pub struct HandoffSettings {
     #[serde(default = "default_true")]
     pub enabled: bool,
     /// Spend one cheap LLM call at seal time to write the narrative fields.
-    /// Off by default: the deterministic capture is free and never leaves the machine.
+    /// Opt-in because this sends handoff data to the configured model provider.
     #[serde(default)]
     pub llm_summary_enabled: bool,
-    /// Store the session's opening instruction so the next agent knows the intent,
-    /// not just the diff. Local-only unless llm_summary_enabled is also on.
+    /// Keep the opening instruction in the local record.
     #[serde(default = "default_true")]
     pub capture_objective: bool,
+    /// Opt in to including handoffs in later model requests.
+    #[serde(default)]
+    pub replay_enabled: bool,
     #[serde(default = "default_replay_count")]
     pub replay_count: usize,
     #[serde(default = "default_idle_timeout")]
@@ -68,6 +70,7 @@ impl Default for HandoffSettings {
             enabled: true,
             llm_summary_enabled: false,
             capture_objective: true,
+            replay_enabled: false,
             replay_count: DEFAULT_REPLAY_COUNT,
             idle_timeout_secs: DEFAULT_IDLE_TIMEOUT_SECS,
             summary_model: default_summary_model(),
@@ -75,7 +78,22 @@ impl Default for HandoffSettings {
     }
 }
 
+#[derive(Clone, Copy)]
+pub struct HandoffReplay<'a> {
+    pub file: &'a Path,
+    pub count: usize,
+    pub include_objective: bool,
+}
+
 impl HandoffSettings {
+    pub fn replay<'a>(&self, file: &'a Path) -> Option<HandoffReplay<'a>> {
+        (self.enabled && self.replay_enabled).then_some(HandoffReplay {
+            file,
+            count: self.replay_count,
+            include_objective: self.capture_objective,
+        })
+    }
+
     /// Clamp user-supplied values into ranges the injector can actually afford.
     pub fn sanitized(mut self) -> Self {
         self.replay_count = self.replay_count.clamp(1, 5);
@@ -104,14 +122,30 @@ pub fn load_settings(data_dir: &Path) -> HandoffSettings {
 }
 
 pub fn save_settings(data_dir: &Path, settings: &HandoffSettings) -> Result<(), String> {
-    std::fs::create_dir_all(data_dir).map_err(|e| e.to_string())?;
-    let json = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
-    std::fs::write(settings_path(data_dir), json).map_err(|e| e.to_string())
+    write_private_json(&settings_path(data_dir), settings)
+}
+
+/// Save user-private JSON by replacing it only after the full new file is written.
+pub(super) fn write_private_json(path: &Path, value: &impl Serialize) -> Result<(), String> {
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        temp.as_file().set_permissions(std::fs::Permissions::from_mode(0o600))
+            .map_err(|e| e.to_string())?;
+    }
+    serde_json::to_writer_pretty(&mut temp, value).map_err(|e| e.to_string())?;
+    temp.as_file().sync_all().map_err(|e| e.to_string())?;
+    temp.persist(path).map_err(|err| err.error.to_string())?;
+    Ok(())
 }
 
 /// A session that is currently in flight, tracked in proxy memory.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct LiveSession {
+    pub id: String,
     pub session_key: String,
     pub project_id: String,
     pub project_name: String,
@@ -125,10 +159,8 @@ pub struct LiveSession {
     pub head_at_start: String,
     pub branch_at_start: String,
     /// The session's opening instruction — what the user actually asked for.
-    #[serde(default)]
     pub objective: Option<String>,
     /// Most recent user turn, used only to steer the opt-in narrative pass.
-    #[serde(default)]
     pub last_user_message: Option<String>,
 }
 
@@ -143,6 +175,7 @@ impl LiveSession {
         let now = now_secs();
         let (head, branch) = read_head_and_branch(project_path);
         Self {
+            id: uuid::Uuid::new_v4().to_string(),
             session_key: session_key.to_string(),
             project_id: project_id.to_string(),
             project_name: project_name.to_string(),
@@ -161,16 +194,21 @@ impl LiveSession {
 
     /// Record the user-authored text of a turn. The first one is kept as the
     /// session objective; the latest is kept to steer the narrative pass.
-    pub fn observe_user_text(&mut self, text: &str, capture_objective: bool) {
+    pub fn observe_user_text(&mut self, text: &str, capture_objective: bool, keep_latest: bool) {
+        if !capture_objective {
+            self.objective = None;
+            self.last_user_message = None;
+            return;
+        }
         let trimmed = text.trim();
         if trimmed.is_empty() {
             return;
         }
         let clipped: String = trimmed.chars().take(400).collect();
-        if capture_objective && self.objective.is_none() {
+        if self.objective.is_none() {
             self.objective = Some(clipped.clone());
         }
-        self.last_user_message = Some(clipped);
+        self.last_user_message = keep_latest.then_some(clipped);
     }
 
     /// Record activity on this session. Called on every proxied request.
@@ -191,7 +229,7 @@ impl LiveSession {
 }
 
 /// A sealed, durable record of one finished agent session.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HandoffRecord {
     pub id: String,
     pub project_id: String,
@@ -364,22 +402,34 @@ pub fn seal_session(live: &LiveSession, reason: &str) -> HandoffRecord {
 // Persistence — handoffs.json alongside projects.json / artifacts.json
 // ---------------------------------------------------------------------------
 
-pub fn load_handoffs(file: &Path) -> Vec<HandoffRecord> {
-    if !file.exists() {
-        return Vec::new();
+pub fn load_handoffs(file: &Path) -> Result<Vec<HandoffRecord>, String> {
+    match std::fs::read(file) {
+        Ok(content) => serde_json::from_slice(&content).map_err(|e| e.to_string()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(error.to_string()),
     }
-    std::fs::read_to_string(file)
-        .ok()
-        .and_then(|c| serde_json::from_str::<Vec<HandoffRecord>>(&c).ok())
-        .unwrap_or_default()
 }
 
-pub fn save_handoffs(file: &Path, records: &[HandoffRecord]) -> Result<(), String> {
-    if let Some(parent) = file.parent() {
+pub fn update_handoffs<T>(
+    file: &Path,
+    edit: impl FnOnce(&mut Vec<HandoffRecord>) -> Result<T, String>,
+) -> Result<T, String> {
+    let lock_file = file.with_extension("lock");
+    if let Some(parent) = lock_file.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    let json = serde_json::to_string_pretty(records).map_err(|e| e.to_string())?;
-    std::fs::write(file, json).map_err(|e| e.to_string())
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(lock_file)
+        .map_err(|e| e.to_string())?;
+    fs2::FileExt::lock_exclusive(&lock).map_err(|e| e.to_string())?;
+    let mut records = load_handoffs(file)?;
+    let updated = edit(&mut records)?;
+    write_private_json(file, &records)?;
+    Ok(updated)
 }
 
 /// Drop the oldest unpinned records for `project_id` beyond the retention cap.
@@ -408,35 +458,48 @@ pub fn enforce_retention(records: &mut Vec<HandoffRecord>, project_id: &str) {
 /// Append a sealed record, replacing any earlier record with the same session key
 /// (a manual seal followed by a wrapper exit must not double-post the same session).
 pub fn persist_handoff(file: &Path, record: HandoffRecord) -> Result<HandoffRecord, String> {
-    let mut records = load_handoffs(file);
-    let project_id = record.project_id.clone();
+    update_handoffs(file, |records| {
+        if let Some(existing) = records.iter_mut().find(|r| r.session_key == record.session_key) {
+            *existing = HandoffRecord {
+                id: existing.id.clone(),
+                pinned: existing.pinned,
+                user_note: existing.user_note.clone().or(record.user_note),
+                ..record
+            };
+            return Ok(existing.clone());
+        }
 
-    if let Some(existing) = records.iter_mut().find(|r| r.session_key == record.session_key) {
-        // Preserve user-authored fields across a re-seal.
-        let pinned = existing.pinned;
-        let note = existing.user_note.clone();
-        let id = existing.id.clone();
-        *existing = HandoffRecord {
-            id,
-            pinned,
-            user_note: note.or(record.user_note.clone()),
-            ..record.clone()
+        records.push(record.clone());
+        enforce_retention(records, &record.project_id);
+        Ok(record)
+    })
+}
+
+pub(super) fn persist_narrative(
+    file: &Path,
+    mut original: HandoffRecord,
+    enriched: HandoffRecord,
+) -> Result<Option<HandoffRecord>, String> {
+    update_handoffs(file, |records| {
+        let Some(current) = records.iter_mut().find(|r| r.id == original.id) else {
+            return Ok(None);
         };
-        let updated = existing.clone();
-        save_handoffs(file, &records)?;
-        return Ok(updated);
-    }
-
-    let stored = record.clone();
-    records.push(record);
-    enforce_retention(&mut records, &project_id);
-    save_handoffs(file, &records)?;
-    Ok(stored)
+        original.pinned = current.pinned;
+        original.user_note = current.user_note.clone();
+        if *current != original {
+            return Ok(None);
+        }
+        current.summary = enriched.summary;
+        current.open_threads = enriched.open_threads;
+        current.next_step = enriched.next_step;
+        Ok(Some(current.clone()))
+    })
 }
 
 /// Most recent handoffs for a project, pinned records first, newest first within each group.
 pub fn recent_handoffs(file: &Path, project_id: &str, limit: usize) -> Vec<HandoffRecord> {
     let mut mine: Vec<HandoffRecord> = load_handoffs(file)
+        .unwrap_or_default()
         .into_iter()
         .filter(|r| r.project_id == project_id)
         .collect();
@@ -857,7 +920,7 @@ mod tests {
         second.turn_count = 44;
         persist_handoff(&file, second).unwrap();
 
-        let all = load_handoffs(&file);
+        let all = load_handoffs(&file).unwrap();
         assert_eq!(all.len(), 1, "same session key must not create a second record");
         assert_eq!(all[0].turn_count, 44);
     }
@@ -874,7 +937,7 @@ mod tests {
 
         persist_handoff(&file, sample("p1", "kk-proj-p1-aaaa1111", 900)).unwrap();
 
-        let all = load_handoffs(&file);
+        let all = load_handoffs(&file).unwrap();
         assert_eq!(all.len(), 1);
         assert!(all[0].pinned, "pin must survive a re-seal");
         assert_eq!(all[0].user_note.as_deref(), Some("do not lose this"));
@@ -972,13 +1035,40 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_handoff_updates_preserve_each_record() {
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("handoffs.json");
+        let barrier = std::sync::Barrier::new(8);
+        std::thread::scope(|scope| {
+            for index in 0..8 {
+                let file = &file;
+                let barrier = &barrier;
+                scope.spawn(move || {
+                    barrier.wait();
+                    persist_handoff(file, sample("p1", &format!("session-{index}"), index)).unwrap();
+                });
+            }
+        });
+        assert_eq!(load_handoffs(&file).unwrap().len(), 8);
+    }
+
+    #[test]
+    fn malformed_storage_is_kept_when_an_update_fails() {
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("handoffs.json");
+        std::fs::write(&file, b"invalid record").unwrap();
+        assert!(persist_handoff(&file, sample("p1", "one", 1)).is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), b"invalid record");
+    }
+
+    #[test]
     fn observe_user_text_keeps_first_as_objective_and_tracks_latest() {
         let dir = tempdir().unwrap();
         let mut live = LiveSession::open("kk-proj-p1-abcd1234", "p1", "Proj", dir.path(), "claude");
 
-        live.observe_user_text("  Add the handoff feature  ", true);
-        live.observe_user_text("Now write the tests", true);
-        live.observe_user_text("   ", true);
+        live.observe_user_text("  Add the handoff feature  ", true, true);
+        live.observe_user_text("Now write the tests", true, true);
+        live.observe_user_text("   ", true, true);
 
         assert_eq!(live.objective.as_deref(), Some("Add the handoff feature"));
         assert_eq!(live.last_user_message.as_deref(), Some("Now write the tests"));
@@ -989,10 +1079,10 @@ mod tests {
         let dir = tempdir().unwrap();
         let mut live = LiveSession::open("kk-proj-p1-abcd1234", "p1", "Proj", dir.path(), "claude");
 
-        live.observe_user_text("secret prompt", false);
+        live.observe_user_text("secret prompt", false, true);
 
         assert!(live.objective.is_none(), "objective must not be captured when disabled");
-        assert_eq!(live.last_user_message.as_deref(), Some("secret prompt"));
+        assert!(live.last_user_message.is_none());
     }
 
     #[test]
@@ -1000,6 +1090,7 @@ mod tests {
         let defaults = HandoffSettings::default();
         assert!(defaults.enabled);
         assert!(!defaults.llm_summary_enabled, "LLM pass must be opt-in");
+        assert!(!defaults.replay_enabled, "replay must be opt-in");
 
         let wild = HandoffSettings {
             replay_count: 99,

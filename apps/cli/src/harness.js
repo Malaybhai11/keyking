@@ -2,7 +2,7 @@
 
 import { spawn } from "node:child_process";
 import { syncOpencodeConfig, prepareOpencodeArgs } from "./opencode.js";
-import { openSession, sealSession, listHandoffs, readHandoffSettings } from "./handoff.js";
+import { DEFAULT_GATEWAY_ORIGIN, readHandoffGateway, openSession, sealSession, listHandoffs, readHandoffSettings } from "./handoff.js";
 import { logInfo, logError, logWarn, logSuccess, C } from "./ui.js";
 
 function generateSessionKey(projectId) {
@@ -14,15 +14,18 @@ function generateSessionKey(projectId) {
 export async function launchHarness(harnessName, projectDir, projectConfig, task = "", extraArgs = []) {
   const sessionKey = generateSessionKey(projectConfig?.id);
   const harnessLabel = (harnessName || "claude").toLowerCase();
-  const session = { sessionKey, harness: harnessLabel, projectConfig, sealOnExit: true };
+  const gateway = readHandoffGateway();
+  const gatewayOrigin = gateway?.origin ?? DEFAULT_GATEWAY_ORIGIN;
+  const gatewayApiUrl = `${gatewayOrigin}/v1`;
+  const session = { gateway, sessionKey, harness: harnessLabel, projectConfig, sealOnExit: true };
 
   const env = {
     ...process.env,
-    ANTHROPIC_BASE_URL: "http://127.0.0.1:8787",
+    ANTHROPIC_BASE_URL: gatewayOrigin,
     ANTHROPIC_API_KEY: sessionKey,
-    OPENAI_BASE_URL: "http://127.0.0.1:8787/v1",
+    OPENAI_BASE_URL: gatewayApiUrl,
     OPENAI_API_KEY: sessionKey,
-    KEYKING_PROXY_URL: "http://127.0.0.1:8787",
+    KEYKING_PROXY_URL: gatewayOrigin,
     KEYKING_SESSION_KEY: sessionKey,
     CLAUDE_CODE_USE_BEDROCK: "0",
     CLAUDE_CODE_USE_VERTEX: "0",
@@ -39,7 +42,7 @@ export async function launchHarness(harnessName, projectDir, projectConfig, task
   switch (normalized) {
     case "claude":
     case "claude-code": {
-      logInfo(`👑 Routing ${C.bold}Claude Code${C.reset} through KeyKing Gateway (http://127.0.0.1:8787)...`);
+      logInfo(`👑 Routing ${C.bold}Claude Code${C.reset} through KeyKing Gateway (${gatewayOrigin})...`);
       if (projectConfig?.name) {
         logInfo(`⚡ Automatic context injection enabled for workspace '${C.brightYellow}${projectConfig.name}${C.reset}'`);
       }
@@ -50,12 +53,12 @@ export async function launchHarness(harnessName, projectDir, projectConfig, task
     }
 
     case "aider": {
-      logInfo(`👑 Routing ${C.bold}Aider${C.reset} through KeyKing Gateway (http://127.0.0.1:8787/v1)...`);
+      logInfo(`👑 Routing ${C.bold}Aider${C.reset} through KeyKing Gateway (${gatewayApiUrl})...`);
       if (projectConfig?.name) {
         logInfo(`⚡ Automatic context injection enabled for workspace '${C.brightYellow}${projectConfig.name}${C.reset}'`);
       }
       const args = [
-        "--openai-api-base", "http://127.0.0.1:8787/v1",
+        "--openai-api-base", gatewayApiUrl,
         "--openai-api-key", sessionKey,
         ...extraArgs
       ];
@@ -66,11 +69,11 @@ export async function launchHarness(harnessName, projectDir, projectConfig, task
     }
 
     case "opencode": {
-      logInfo(`👑 Routing ${C.bold}OpenCode${C.reset} through KeyKing Gateway (http://127.0.0.1:8787/v1)...`);
+      logInfo(`👑 Routing ${C.bold}OpenCode${C.reset} through KeyKing Gateway (${gatewayApiUrl})...`);
       
       try {
         const syncResult = await syncOpencodeConfig({
-          baseUrl: "http://127.0.0.1:8787/v1",
+          baseUrl: gatewayApiUrl,
           apiKey: sessionKey,
           defaultModel: "keyking/claude-3-7-sonnet"
         });
@@ -94,18 +97,18 @@ export async function launchHarness(harnessName, projectDir, projectConfig, task
       const args = [
         "-c", "model=\"gpt-4o\"",
         "-c", "model_provider=\"keyking\"",
-        "-c", `model_providers.keyking={name=\"KeyKing\",base_url=\"http://127.0.0.1:8787/v1\",env_key=\"KEYKING_CODEX_API_KEY\",wire_api=\"responses\",requires_openai_auth=false,supports_websockets=false}`,
+        "-c", `model_providers.keyking={name=\"KeyKing\",base_url=\"${gatewayApiUrl}\",env_key=\"KEYKING_CODEX_API_KEY\",wire_api=\"responses\",requires_openai_auth=false,supports_websockets=false}`,
         ...extraArgs
       ];
       env.KEYKING_CODEX_API_KEY = sessionKey;
-      env.KEYKING_CODEX_BASE_URL = "http://127.0.0.1:8787/v1";
+      env.KEYKING_CODEX_BASE_URL = gatewayApiUrl;
       return spawnHarness("codex", args, { cwd: projectDir, env }, session);
     }
 
     case "cursor": {
-      logInfo(`👑 Connecting ${C.bold}Cursor${C.reset} to KeyKing Gateway (http://127.0.0.1:8787/v1)...`);
+      logInfo(`👑 Connecting ${C.bold}Cursor${C.reset} to KeyKing Gateway (${gatewayApiUrl})...`);
       console.log(`\n  ${C.bold}Cursor AI Proxy Configuration:${C.reset}`);
-      console.log(`  • ${C.brightYellow}Override OpenAI Base URL:${C.reset} http://127.0.0.1:8787/v1`);
+      console.log(`  • ${C.brightYellow}Override OpenAI Base URL:${C.reset} ${gatewayApiUrl}`);
       console.log(`  • ${C.brightYellow}OpenAI API Key:${C.reset} ${sessionKey}`);
       console.log(`  • ${C.brightYellow}AI Chat Shortcut:${C.reset} Cmd/Ctrl + L (auto-routes through 255+ KeyKing providers)\n`);
 
@@ -119,21 +122,19 @@ export async function launchHarness(harnessName, projectDir, projectConfig, task
   }
 }
 
-function spawnHarness(bin, args, options, session = {}) {
-  const { sessionKey, harness, projectConfig, sealOnExit = true } = session;
+async function spawnHarness(bin, args, options, session) {
+  const { gateway, sessionKey, harness, projectConfig, sealOnExit } = session;
 
   // Announce the launch before the agent's first request so the handoff's git
   // delta is anchored at launch, not at whenever the model happens to reply.
-  if (sessionKey && harness) {
-    openSession(sessionKey, harness).then((opened) => {
-      if (!opened) return;
-      const settings = readHandoffSettings();
-      const prior = projectConfig?.id ? listHandoffs(projectConfig.id) : [];
-      if (settings.enabled && prior.length) {
-        const replayed = Math.min(settings.replay_count, prior.length);
-        logInfo(`🔄 Replaying ${replayed} previous session handoff${replayed === 1 ? "" : "s"} into this session.`);
-      }
-    });
+  const opened = harness && await openSession(gateway, sessionKey, harness);
+  if (opened) {
+    const settings = readHandoffSettings();
+    const prior = projectConfig?.id ? listHandoffs(projectConfig.id) : [];
+    if (settings.enabled && settings.replay_enabled && prior.length) {
+      const replayed = Math.min(settings.replay_count, prior.length);
+      logInfo(`🔄 Replaying ${replayed} previous session handoff${replayed === 1 ? "" : "s"} into this session.`);
+    }
   }
 
   const child = spawn(bin, args, {
@@ -144,29 +145,34 @@ function spawnHarness(bin, args, options, session = {}) {
 
   // Seal on exit. This is the precise boundary — the proxy's idle sweeper only
   // has to cover crashes and clients launched outside a KeyKing wrapper.
-  if (sessionKey && harness && sealOnExit) {
+  if (gateway && projectConfig?.id && sealOnExit) {
     let sealed = false;
-    const seal = async (reason) => {
+    const seal = async () => {
       if (sealed) return;
       sealed = true;
-      const record = await sealSession(sessionKey, reason);
+      const record = await sealSession(gateway, sessionKey);
       if (record) {
-        const commits = record.commits?.length || 0;
-        const files = record.files_touched?.length || 0;
+        const commits = record.commit_count;
+        const files = record.file_count;
         logSuccess(
           `Session handoff sealed — ${commits} commit${commits === 1 ? "" : "s"}, ` +
-          `${files} file${files === 1 ? "" : "s"} touched. The next session will resume from here.`
+          `${files} file${files === 1 ? "" : "s"} touched.`
         );
-        if (record.uncommitted) {
+        if (record.has_uncommitted_work) {
           logWarn("You left uncommitted work in the tree — it is recorded in the handoff.");
         }
       }
     };
 
-    child.on("close", () => { seal("wrapper_exit"); });
-    // A Ctrl-C reaches the child directly; this covers the parent being asked to stop.
-    process.once("SIGINT", () => { seal("wrapper_exit"); });
-    process.once("SIGTERM", () => { seal("wrapper_exit"); });
+    const onInterrupt = () => { child.kill("SIGINT"); };
+    const onTerminate = () => { child.kill("SIGTERM"); };
+    process.once("SIGINT", onInterrupt);
+    process.once("SIGTERM", onTerminate);
+    child.once("close", () => {
+      process.removeListener("SIGINT", onInterrupt);
+      process.removeListener("SIGTERM", onTerminate);
+      void seal();
+    });
   }
 
   child.on("error", (err) => {

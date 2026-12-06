@@ -45,6 +45,7 @@ export interface HandoffSettings {
   enabled: boolean
   llm_summary_enabled: boolean
   capture_objective: boolean
+  replay_enabled: boolean
   replay_count: number
   idle_timeout_secs: number
   summary_model: string
@@ -170,7 +171,7 @@ export default function HandoffTimeline({ projectId, compact = false }: Props) {
           <button
             onClick={showReplayPreview}
             className="flex items-center gap-1 bg-neo-cyan text-neo-dark px-3 py-1.5 border-2 border-neo-dark font-display font-black uppercase text-xs hover:-translate-y-0.5 hover:shadow-neo-sm transition-all cursor-pointer"
-            title="See exactly what the next session will be told"
+            title="Preview the handoffs selected for replay"
           >
             <Eye className="w-3.5 h-3.5" /> Preview Replay
           </button>
@@ -192,14 +193,12 @@ export default function HandoffTimeline({ projectId, compact = false }: Props) {
       {/* Explainer / replay status */}
       <div className="p-3 bg-neo-yellow/20 border-3 border-neo-dark">
         <p className="text-[11px] font-mono font-bold text-neo-dark/80 leading-relaxed">
-          When an agent session ends, KeyKing seals what happened — commits landed, files touched,
-          work left uncommitted — into a handoff. The next session in this workspace is given the
-          most recent ones automatically, so it resumes instead of rediscovering.
-          {handoffs.length > 0 && (
+          KeyKing saves a local record of commits, touched files, and uncommitted work when a session ends.
+          {settings?.enabled && settings.replay_enabled && handoffs.length > 0 && (
             <>
               {' '}
               <span className="bg-neo-green px-1.5 py-0.5 border border-neo-dark font-black">
-                Next session replays {replayedCount} of {handoffs.length}.
+                Next session replays up to {replayedCount} of {handoffs.length}.
               </span>
             </>
           )}
@@ -223,14 +222,14 @@ export default function HandoffTimeline({ projectId, compact = false }: Props) {
             <input
               type="checkbox"
               checked={settings.llm_summary_enabled}
+              disabled={!settings.enabled}
               onChange={(e) => patchSettings({ llm_summary_enabled: e.target.checked })}
               className="w-4 h-4 mt-0.5 border-2 border-neo-dark cursor-pointer"
             />
             <span className="text-xs font-display font-black uppercase">
               AI narrative summaries
               <span className="block font-mono font-bold normal-case text-[10px] text-neo-dark/60 mt-0.5">
-                Costs one small call per sealed session. Off by default — the git capture is free
-                and never leaves your machine.
+                Sends captured details to your model provider in an extra request after each session.
               </span>
             </span>
           </label>
@@ -239,14 +238,30 @@ export default function HandoffTimeline({ projectId, compact = false }: Props) {
             <input
               type="checkbox"
               checked={settings.capture_objective}
+              disabled={!settings.enabled}
               onChange={(e) => patchSettings({ capture_objective: e.target.checked })}
               className="w-4 h-4 mt-0.5 border-2 border-neo-dark cursor-pointer"
             />
             <span className="text-xs font-display font-black uppercase">
               Record session objective
               <span className="block font-mono font-bold normal-case text-[10px] text-neo-dark/60 mt-0.5">
-                Stores your opening instruction locally so the next agent knows the intent, not just
-                the diff.
+                Saves the opening instruction locally. Replay and AI summaries can send it to your model provider.
+              </span>
+            </span>
+          </label>
+
+          <label className="flex items-start gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={settings.replay_enabled}
+              disabled={!settings.enabled}
+              onChange={(e) => patchSettings({ replay_enabled: e.target.checked })}
+              className="w-4 h-4 mt-0.5 border-2 border-neo-dark cursor-pointer"
+            />
+            <span className="text-xs font-display font-black uppercase">
+              Automatically replay handoffs
+              <span className="block font-mono font-bold normal-case text-[10px] text-neo-dark/60 mt-0.5">
+                Includes recent handoffs in the next session's request to your model provider.
               </span>
             </span>
           </label>
@@ -256,6 +271,7 @@ export default function HandoffTimeline({ projectId, compact = false }: Props) {
               Replay depth:
               <select
                 value={settings.replay_count}
+                disabled={!settings.enabled || !settings.replay_enabled}
                 onChange={(e) => patchSettings({ replay_count: Number(e.target.value) })}
                 className="px-2 py-1 bg-neo-bg border-2 border-neo-dark font-mono font-bold text-xs cursor-pointer"
               >

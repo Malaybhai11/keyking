@@ -28,9 +28,9 @@ HIGH-priority bundle in noise.
 
 - When an agent session ends, seal what happened into a durable record without
   the user doing anything.
-- When the next session starts in that workspace, replay the most recent records
-  as part of the existing injected context block.
-- Deterministic capture by default: free, instant, and never leaves the machine.
+- With replay enabled, include recent records in the existing context block at
+  the start of the next session in that workspace.
+- Capture and store records locally by default. Replay and AI summaries are separate opt-ins.
 - Bounded token cost — handoffs share the existing context budget and have their
   own place in its truncation cascade.
 - Never break a coding session. Every failure path degrades to "no handoff".
@@ -100,12 +100,13 @@ updates the record in place, preserving the pin and any user note.
 
 `handoffs.json` in the vault data dir, beside `projects.json` and
 `artifacts.json`. Per project, the newest `MAX_HANDOFFS_PER_PROJECT` (20)
-unpinned records are kept; pinned records are exempt from eviction and always
-replayed first.
+unpinned records are kept. Pinned records are exempt from eviction and take
+priority when replay is enabled. File updates use a shared lock and atomic
+replacement. A failed write leaves the session available for retry.
 
 ### 4. Replay
 
-`collect_recent_handoffs` renders the top `replay_count` (default 2) records —
+When automatic replay is enabled, `collect_recent_handoffs` renders the top `replay_count` (default 2) records —
 pinned first, then newest — into a "Session Handoff" section of the same
 `[KeyKing Project Context]` block that already carries the spatial briefing.
 
@@ -124,8 +125,9 @@ Off by default. When `llm_summary_enabled` is set, sealing spends one small call
 `summary`, `open_threads`, and `next_step` from the deterministic facts plus the
 user's stated objective.
 
-The prompt is built only from data already on disk. Any failure (gateway down,
-non-JSON reply, timeout) leaves the deterministic record untouched.
+The prompt uses recorded Git details and can include the opening instruction
+and latest user turn when prompt capture is enabled. The deterministic record
+is saved first and remains available if the provider request fails.
 
 ### 6. Settings
 
@@ -136,7 +138,8 @@ non-JSON reply, timeout) leaves the deterministic record untouched.
 | `enabled` | `true` | Master switch for capture, sealing, and replay |
 | `llm_summary_enabled` | `false` | Spend a call per seal on the narrative |
 | `capture_objective` | `true` | Store the opening instruction locally |
-| `replay_count` | `2` | Handoffs injected per new session (1–5) |
+| `replay_enabled` | `false` | Send recent handoffs with the first model request in the next session |
+| `replay_count` | `2` | Maximum handoffs replayed per new session (1–5) |
 | `idle_timeout_secs` | `1800` | Idle seal threshold (60s–24h) |
 | `summary_model` | `gpt-4o-mini` | Model for the narrative pass |
 
@@ -153,13 +156,19 @@ non-JSON reply, timeout) leaves the deterministic record untouched.
 
 ## Privacy
 
-Everything is local, in the user's own vault data directory. The one piece of
-user-authored text stored is the session objective (first user turn, 400 chars),
-kept so the next agent knows the intent and not merely the diff. It is disabled
-with `capture_objective: false`, and it leaves the machine only if the user also
-turns on the narrative pass — which routes through their own configured provider.
+Handoff records are stored in the desktop user's app data directory. Automatic
+replay and AI summaries are off by default. Enabling replay includes recorded
+context in a later request to the configured model provider. Enabling AI
+summaries sends context in a separate request after a session ends.
 
-Assistant replies, tool calls, and tool results are never captured.
+The prompt capture setting governs storage of the opening instruction and
+collection of the latest user turn for summaries. Disabling it also omits the
+stored objective from automatic replay. Assistant replies, tool calls, and
+tool results are excluded from capture.
+
+The loopback handoff API uses a per-process credential stored in a private
+file under the desktop user's app data directory. Live listings return
+session metadata and IDs for manual sealing.
 
 ## Error handling
 
@@ -169,11 +178,11 @@ Assistant replies, tool calls, and tool results are never captured.
 - Gateway unreachable from the CLI → wrapper exits normally; the idle sweeper
   seals the session on the gateway's next tick.
 - Proxy restart mid-session → the in-memory ledger is lost, so that session is
-  not sealed. The next session still replays every previously sealed record.
+  not sealed. Previously sealed records remain available for replay.
 
 ## Testing
 
-70 Rust tests pass. Handoff-specific coverage:
+Handoff-specific coverage:
 
 - Delta capture: commits made mid-session, uncommitted work, non-git
   directories, branch movement.

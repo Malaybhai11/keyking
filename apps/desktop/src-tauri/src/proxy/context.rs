@@ -283,21 +283,19 @@ pub fn collect_high_priority_artifacts(
 /// Retrieve and format the most recent sealed session handoffs for the project.
 pub fn collect_recent_handoffs(
     project_id: Option<&str>,
-    handoffs_file: Option<&Path>,
-    replay_count: usize,
+    replay: Option<crate::proxy::handoff::HandoffReplay<'_>>,
     max_body_chars: usize,
 ) -> String {
-    let pid = match project_id {
-        Some(p) if !p.is_empty() => p,
-        _ => return crate::proxy::handoff::render_handoff_section(&[], max_body_chars),
+    let (Some(project_id), Some(replay)) = (project_id, replay) else {
+        return String::new();
     };
 
-    let file = match handoffs_file {
-        Some(f) if f.exists() => f,
-        _ => return crate::proxy::handoff::render_handoff_section(&[], max_body_chars),
-    };
-
-    let recent = crate::proxy::handoff::recent_handoffs(file, pid, replay_count);
+    let mut recent = crate::proxy::handoff::recent_handoffs(replay.file, project_id, replay.count);
+    if !replay.include_objective {
+        for record in &mut recent {
+            record.objective = None;
+        }
+    }
     crate::proxy::handoff::render_handoff_section(&recent, max_body_chars)
 }
 
@@ -311,6 +309,11 @@ fn render_markdown(
     artifacts_md: &str,
     handoffs_md: &str,
 ) -> String {
+    let handoff_section = if handoffs_md.is_empty() {
+        String::new()
+    } else {
+        format!("\n---\n\n## 🔄 Session Handoff\n{handoffs_md}")
+    };
     format!(
 r#"# 👑 KeyKing Project Context: {project_name}
 
@@ -348,11 +351,7 @@ Recent Commits:
 
 ## 📜 KeyKing Stored Artifacts (HIGH Priority)
 {artifacts_md}
-
----
-
-## 🔄 Session Handoff — Where The Last Session Left Off
-{handoffs_md}
+{handoff_section}
 "#,
         project_name = project_name,
         tech_stack = tech_stack,
@@ -362,7 +361,7 @@ Recent Commits:
         git_status = git.status,
         git_commits = git.commits,
         artifacts_md = artifacts_md,
-        handoffs_md = handoffs_md,
+        handoff_section = handoff_section,
     )
 }
 
@@ -372,7 +371,7 @@ pub fn assemble_project_context(
     project_name: &str,
     project_id: Option<&str>,
     artifacts_file: Option<&Path>,
-    handoffs_file: Option<&Path>,
+    mut replay: Option<crate::proxy::handoff::HandoffReplay<'_>>,
 ) -> Result<AssembledContext, String> {
     if !project_path.exists() {
         return Err(format!("Project directory does not exist: {}", project_path.display()));
@@ -394,13 +393,12 @@ pub fn assemble_project_context(
     let mut truncate_git = false;
     let mut max_art_chars = MAX_ARTIFACT_BODY_CHARS;
 
-    let mut replay_count = crate::proxy::handoff::DEFAULT_REPLAY_COUNT;
     let mut max_handoff_chars = crate::proxy::handoff::MAX_HANDOFF_BODY_CHARS;
 
     let mut file_tree = collect_file_tree(project_path, top_level_only);
     let mut git = collect_git_info(project_path, truncate_git, truncate_git);
     let mut artifacts_md = collect_high_priority_artifacts(project_id, artifacts_file, max_art_chars);
-    let mut handoffs_md = collect_recent_handoffs(project_id, handoffs_file, replay_count, max_handoff_chars);
+    let mut handoffs_md = collect_recent_handoffs(project_id, replay, max_handoff_chars);
     let mut full_markdown = render_markdown(&name, &p_path_str, &tech_stack, &git, &file_tree, &artifacts_md, &handoffs_md);
 
     // Truncation budget cascade (§2 of design spec)
@@ -413,9 +411,11 @@ pub fn assemble_project_context(
 
     // 2. Replay only the single most recent handoff instead of the full window.
     //    The newest session is always the highest-value one, so depth goes before detail.
-    if full_markdown.len() > MAX_CONTEXT_BUDGET_CHARS && replay_count > 1 {
-        replay_count = 1;
-        handoffs_md = collect_recent_handoffs(project_id, handoffs_file, replay_count, max_handoff_chars);
+    if full_markdown.len() > MAX_CONTEXT_BUDGET_CHARS && replay.is_some_and(|config| config.count > 1) {
+        if let Some(config) = &mut replay {
+            config.count = 1;
+        }
+        handoffs_md = collect_recent_handoffs(project_id, replay, max_handoff_chars);
         full_markdown = render_markdown(&name, &p_path_str, &tech_stack, &git, &file_tree, &artifacts_md, &handoffs_md);
     }
 
@@ -435,9 +435,9 @@ pub fn assemble_project_context(
 
     // 5. Last resort: compress the surviving handoff narrative. The deterministic
     //    facts (commits, files, branch) are kept whole — only prose is squeezed.
-    if full_markdown.len() > MAX_CONTEXT_BUDGET_CHARS {
+    if full_markdown.len() > MAX_CONTEXT_BUDGET_CHARS && replay.is_some() {
         max_handoff_chars = 200;
-        handoffs_md = collect_recent_handoffs(project_id, handoffs_file, replay_count, max_handoff_chars);
+        handoffs_md = collect_recent_handoffs(project_id, replay, max_handoff_chars);
         full_markdown = render_markdown(&name, &p_path_str, &tech_stack, &git, &file_tree, &artifacts_md, &handoffs_md);
     }
 

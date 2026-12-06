@@ -9,7 +9,21 @@ import path from "node:path";
 import { getCentralDataDir } from "./project.js";
 import { logInfo, logWarn, C } from "./ui.js";
 
-const GATEWAY = process.env.KEYKING_PROXY_URL || "http://127.0.0.1:8787";
+export const DEFAULT_GATEWAY_ORIGIN = "http://127.0.0.1:8787";
+
+export function readHandoffGateway() {
+  try {
+    const file = path.join(getCentralDataDir(), "handoff_gateway.json");
+    const { port, token } = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (!Number.isInteger(port) || port < 1 || port > 65535 ||
+        typeof token !== "string" || !/^[a-f0-9]{32}$/.test(token)) {
+      return null;
+    }
+    return { origin: `http://127.0.0.1:${port}`, token };
+  } catch {
+    return null;
+  }
+}
 
 export function getHandoffsFilePath() {
   return path.join(getCentralDataDir(), "handoffs.json");
@@ -24,6 +38,7 @@ export function readHandoffSettings() {
     enabled: true,
     llm_summary_enabled: false,
     capture_objective: true,
+    replay_enabled: false,
     replay_count: 2,
     idle_timeout_secs: 1800,
     summary_model: "gpt-4o-mini",
@@ -47,49 +62,53 @@ export function listHandoffs(projectId) {
   }
 }
 
-async function postJson(route, payload, timeoutMs = 4000) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+async function sessionRequest(gateway, route, { body, timeoutMs = 800 } = {}) {
+  if (!gateway) return null;
   try {
-    const res = await fetch(`${GATEWAY}${route}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-      signal: controller.signal,
+    const headers = { Authorization: `Bearer ${gateway.token}` };
+    if (body) headers["Content-Type"] = "application/json";
+    const res = await fetch(`${gateway.origin}${route}`, {
+      method: body ? "POST" : "GET",
+      headers,
+      body: body ? JSON.stringify(body) : undefined,
+      redirect: "error",
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) return null;
     return await res.json();
   } catch {
-    // The gateway may not be running. Handoff is a convenience, never a blocker.
     return null;
-  } finally {
-    clearTimeout(timer);
   }
 }
 
-/// Announce a launch so the git delta is anchored before the agent touches anything.
-export async function openSession(sessionKey, harness) {
-  if (!sessionKey || !sessionKey.startsWith("kk-proj-")) return false;
-  const res = await postJson("/session/open", { session_key: sessionKey, harness });
-  return Boolean(res && res.opened);
+export async function openSession(gateway, sessionKey, harness) {
+  if (!sessionKey?.startsWith("kk-proj-")) return false;
+  const res = await sessionRequest(gateway, "/session/open", {
+    body: { session_key: sessionKey, harness },
+  });
+  return Boolean(res?.opened);
 }
 
-/// Seal a finished session. Called on agent exit and by `keyking handoff seal`.
-export async function sealSession(sessionKey, reason = "wrapper_exit") {
-  if (!sessionKey || !sessionKey.startsWith("kk-proj-")) return null;
-  const res = await postJson("/session/seal", { session_key: sessionKey, reason }, 30000);
-  return res && res.sealed ? res.handoff : null;
+export async function sealSession(gateway, sessionKey) {
+  if (!sessionKey?.startsWith("kk-proj-")) return null;
+  const res = await sessionRequest(gateway, "/session/seal", {
+    body: { session_key: sessionKey },
+    timeoutMs: 30000,
+  });
+  return res?.sealed ? res.handoff : null;
 }
 
-export async function listLiveSessions() {
-  try {
-    const res = await fetch(`${GATEWAY}/session/live`);
-    if (!res.ok) return [];
-    const body = await res.json();
-    return body.sessions || [];
-  } catch {
-    return [];
-  }
+export async function sealListedSession(gateway, id) {
+  const res = await sessionRequest(gateway, "/session/seal", {
+    body: { session_id: id },
+    timeoutMs: 30000,
+  });
+  return res?.sealed ? res.handoff : null;
+}
+
+export async function listLiveSessions(gateway = readHandoffGateway()) {
+  const res = await sessionRequest(gateway, "/session/live");
+  return Array.isArray(res?.sessions) ? res.sessions : [];
 }
 
 function formatDuration(secs) {
@@ -166,7 +185,7 @@ export async function printHandoffTimeline(project, limit = 5) {
       const age = Math.max(0, Math.floor(Date.now() / 1000) - s.started_at);
       console.log(
         `  ${C.brightYellow}●${C.reset} ${s.harness} ${C.dim}·${C.reset} running ${formatDuration(age)} ` +
-          `${C.dim}·${C.reset} ${s.turn_count} turns${s.objective ? ` ${C.dim}·${C.reset} ${s.objective.slice(0, 60)}` : ""}`
+          `${C.dim}·${C.reset} ${s.turn_count} turns`
       );
     }
   }
@@ -184,6 +203,10 @@ export async function printHandoffTimeline(project, limit = 5) {
     console.log("");
   });
 
-  const replayed = Math.min(settings.replay_count, handoffs.length);
-  logInfo(`The next agent session in this workspace will automatically receive the top ${replayed} of these.`);
+  if (settings.enabled && settings.replay_enabled) {
+    const replayed = Math.min(settings.replay_count, handoffs.length);
+    logInfo(`The next agent session in this workspace will receive the top ${replayed} handoffs.`);
+  } else {
+    logInfo("Automatic replay is off.");
+  }
 }

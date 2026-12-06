@@ -475,6 +475,7 @@ pub struct ProxyRouter {
     quota_map: QuotaMap,
     pub app_handle: Option<tauri::AppHandle>,
     pub injected_sessions: Arc<tokio::sync::RwLock<std::collections::HashSet<String>>>,
+    handoff_token: String,
     /// Sessions currently in flight, keyed by their full `kk-proj-*` session key.
     pub live_sessions: Arc<tokio::sync::RwLock<std::collections::HashMap<String, crate::proxy::handoff::LiveSession>>>,
     /// Port the gateway actually bound to, so self-directed calls survive the
@@ -501,6 +502,7 @@ impl ProxyRouter {
             quota_map: QuotaMap::new(),
             app_handle,
             injected_sessions: Arc::new(tokio::sync::RwLock::new(std::collections::HashSet::new())),
+            handoff_token: Uuid::new_v4().simple().to_string(),
             live_sessions: Arc::new(tokio::sync::RwLock::new(std::collections::HashMap::new())),
             bound_port: Arc::new(std::sync::atomic::AtomicU16::new(8787)),
         }
@@ -511,6 +513,25 @@ impl ProxyRouter {
         bool::from(clean.as_bytes().ct_eq(self.system_key.as_bytes()))
             || matches!(clean, "kk-zero-config" | "kk-codex-session")
             || crate::proxy::context::parse_project_session_key(clean).is_some()
+    }
+
+    pub(crate) async fn publish_handoff_gateway(&self, port: u16) -> Result<(), String> {
+        self.bound_port.store(port, std::sync::atomic::Ordering::Relaxed);
+        let file = self.data_dir().await.join("handoff_gateway.json");
+        crate::proxy::handoff::write_private_json(
+            &file,
+            &json!({"port": port, "token": self.handoff_token}),
+        )
+    }
+
+    fn check_handoff_token(&self, headers: &HeaderMap) -> Result<(), StatusCode> {
+        if extract_bearer(headers).is_some_and(|token| {
+            bool::from(token.as_bytes().ct_eq(self.handoff_token.as_bytes()))
+        }) {
+            Ok(())
+        } else {
+            Err(StatusCode::UNAUTHORIZED)
+        }
     }
 
     /// Resolve the vault data directory without holding the vault lock.
@@ -589,94 +610,115 @@ impl ProxyRouter {
 
     /// Record one turn against the live session, opening it lazily for clients that
     /// reach the proxy without going through a KeyKing wrapper.
-    async fn track_turn(&self, session_key: &str, project_id: &str, normalized: &NormalizedRequest) {
-        let data_dir = self.data_dir().await;
-        let settings = crate::proxy::handoff::load_settings(&data_dir);
+    async fn track_turn(
+        &self,
+        data_dir: &std::path::Path,
+        settings: &crate::proxy::handoff::HandoffSettings,
+        session_key: &str,
+        project_id: &str,
+        normalized: &NormalizedRequest,
+    ) {
         if !settings.enabled {
             return;
         }
 
         let user_text = Self::last_user_text(normalized);
-        let model = normalized.model.clone();
+        let update = |live: &mut crate::proxy::handoff::LiveSession| {
+            live.touch(Some(&normalized.model));
+            live.observe_user_text(
+                user_text.as_deref().unwrap_or_default(),
+                settings.capture_objective,
+                settings.llm_summary_enabled,
+            );
+        };
 
         {
             let mut sessions = self.live_sessions.write().await;
             if let Some(live) = sessions.get_mut(session_key) {
-                live.touch(Some(&model));
-                if let Some(text) = user_text.as_deref() {
-                    live.observe_user_text(text, settings.capture_objective);
-                }
+                update(live);
                 return;
             }
         }
 
         // No wrapper announced this session — open it now from the project record.
-        let Some(project) = Self::lookup_project(&data_dir, project_id) else {
+        let Some(project) = Self::lookup_project(data_dir, project_id) else {
             return;
         };
-        let mut live = crate::proxy::handoff::LiveSession::open(
+        let live = crate::proxy::handoff::LiveSession::open(
             session_key,
             &project.id,
             &project.name,
             std::path::Path::new(&project.path),
             "unknown",
         );
-        live.touch(Some(&model));
-        if let Some(text) = user_text.as_deref() {
-            live.observe_user_text(text, settings.capture_objective);
-        }
-        self.live_sessions.write().await.insert(session_key.to_string(), live);
+        let mut sessions = self.live_sessions.write().await;
+        update(sessions.entry(session_key.to_string()).or_insert(live));
     }
 
     /// Seal a live session into a durable handoff record. Returns None when the key
     /// is unknown or the session did nothing worth remembering.
     pub async fn seal_session(&self, session_key: &str, reason: &str) -> Option<crate::proxy::handoff::HandoffRecord> {
         let clean = session_key.trim();
-        let live = self.live_sessions.write().await.remove(clean)?;
-
         let data_dir = self.data_dir().await;
         let settings = crate::proxy::handoff::load_settings(&data_dir);
-        if !settings.enabled {
-            return None;
-        }
+        let file = data_dir.join("handoffs.json");
 
-        let mut record = crate::proxy::handoff::seal_session(&live, reason);
-        if !record.is_substantive() {
-            eprintln!("[KeyKing:Handoff] Skipped empty session {} (nothing to hand off)", clean);
-            return None;
-        }
+        // Complete the deterministic save before removing the live record.
+        let (mut stored, live) = {
+            let mut sessions = self.live_sessions.write().await;
+            if !settings.enabled {
+                sessions.remove(clean);
+                return None;
+            }
+            let live = sessions.get_mut(clean)?;
+            if reason == "idle_timeout" && !live.is_idle(settings.idle_timeout_secs, crate::proxy::handoff::now_secs()) {
+                return None;
+            }
+            if !settings.capture_objective {
+                live.objective = None;
+                live.last_user_message = None;
+            }
+            let record = crate::proxy::handoff::seal_session(live, reason);
+            if !record.is_substantive() {
+                sessions.remove(clean);
+                return None;
+            }
+            let stored = match crate::proxy::handoff::persist_handoff(&file, record) {
+                Ok(record) => record,
+                Err(error) => {
+                    eprintln!("[KeyKing:Handoff] Failed to persist handoff: {error}");
+                    return None;
+                }
+            };
+            (stored, sessions.remove(clean)?)
+        };
 
         if settings.llm_summary_enabled {
+            let mut enriched = stored.clone();
             crate::proxy::handoff::enrich_with_narrative(
-                &mut record,
+                &mut enriched,
                 live.last_user_message.as_deref(),
                 &settings.summary_model,
                 self.local_port(),
             )
             .await;
+            if enriched != stored {
+                match crate::proxy::handoff::persist_narrative(&file, stored.clone(), enriched) {
+                    Ok(Some(updated)) => stored = updated,
+                    Ok(None) => {}
+                    Err(error) => eprintln!("[KeyKing:Handoff] Failed to save narrative: {error}"),
+                }
+            }
         }
 
-        let file = data_dir.join("handoffs.json");
-        match crate::proxy::handoff::persist_handoff(&file, record) {
-            Ok(stored) => {
-                eprintln!(
-                    "[KeyKing:Handoff] Sealed session for '{}' — {} commits, {} files, {} turns ({})",
-                    live.project_name,
-                    stored.commits.len(),
-                    stored.files_touched.len(),
-                    stored.turn_count,
-                    reason
-                );
-                if let Some(handle) = &self.app_handle {
-                    handle.emit("handoff-sealed", &stored).ok();
-                }
-                Some(stored)
-            }
-            Err(e) => {
-                eprintln!("[KeyKing:Handoff] Failed to persist handoff: {}", e);
-                None
-            }
+        eprintln!(
+            "[KeyKing:Handoff] Sealed session for '{}' — {} commits, {} files, {} turns",
+            live.project_name, stored.commits.len(), stored.files_touched.len(), stored.turn_count
+        );
+        if let Some(handle) = &self.app_handle {
+            handle.emit("handoff-sealed", &stored).ok();
         }
+        Some(stored)
     }
 
     /// Port the local gateway actually bound to, for self-directed calls.
@@ -724,20 +766,14 @@ impl ProxyRouter {
 
         // Every turn is tracked, not just the injected one — the handoff needs the
         // full turn count and the latest user intent, not a snapshot of turn 1.
-        self.track_turn(clean_key, &project_id, normalized).await;
-
-        {
-            let injected = self.injected_sessions.read().await;
-            if injected.contains(clean_key) {
-                return;
-            }
-        }
-        {
-            let mut injected = self.injected_sessions.write().await;
-            injected.insert(clean_key.to_string());
-        }
-
         let data_dir = self.data_dir().await;
+        let settings = crate::proxy::handoff::load_settings(&data_dir);
+        self.track_turn(&data_dir, &settings, clean_key, &project_id, normalized).await;
+
+        if !self.injected_sessions.write().await.insert(clean_key.to_string()) {
+            return;
+        }
+
         let artifacts_file = data_dir.join("artifacts.json");
         let handoffs_file = data_dir.join("handoffs.json");
 
@@ -751,7 +787,7 @@ impl ProxyRouter {
             &project.name,
             Some(&project.id),
             Some(&artifacts_file),
-            Some(&handoffs_file),
+            settings.replay(&handoffs_file),
         ) else {
             return;
         };
@@ -781,8 +817,8 @@ impl ProxyRouter {
         }
 
         eprintln!(
-            "[KeyKing:Context] Injected automatic workspace context for project '{}' (session: {})",
-            project.name, clean_key
+            "[KeyKing:Context] Injected automatic workspace context for project '{}'",
+            project.name
         );
     }
 
@@ -1781,12 +1817,15 @@ impl ProxyRouter {
         }
     }
 
-    /// `POST /session/open` — a KeyKing wrapper announcing an agent launch.
-    /// Anchors the git delta and records the harness before the agent's first turn.
+    /// A KeyKing wrapper announcing an agent launch.
     pub async fn handle_session_open(
         State(router): State<Arc<Self>>,
+        headers: HeaderMap,
         Json(body): Json<serde_json::Value>,
     ) -> Response {
+        if let Err(status) = router.check_handoff_token(&headers) {
+            return status.into_response();
+        }
         let session_key = body.get("session_key").and_then(|v| v.as_str()).unwrap_or("");
         let harness = body.get("harness").and_then(|v| v.as_str()).unwrap_or("unknown");
 
@@ -1795,32 +1834,60 @@ impl ProxyRouter {
         }
 
         let opened = router.open_session(session_key, harness).await;
-        (StatusCode::OK, Json(json!({ "opened": opened }))).into_response()
+        Json(json!({ "opened": opened })).into_response()
     }
 
-    /// `POST /session/seal` — a KeyKing wrapper reporting that its agent exited.
-    /// Never fails the caller: a wrapper shutting down must not block on us.
+    /// Seal by the key held by the wrapper, or the public session ID shown by the CLI.
     pub async fn handle_session_seal(
         State(router): State<Arc<Self>>,
+        headers: HeaderMap,
         Json(body): Json<serde_json::Value>,
     ) -> Response {
-        let session_key = body.get("session_key").and_then(|v| v.as_str()).unwrap_or("");
-        let reason = body.get("reason").and_then(|v| v.as_str()).unwrap_or("wrapper_exit");
-
-        if session_key.is_empty() {
-            return (StatusCode::BAD_REQUEST, Json(json!({"error": "session_key is required"}))).into_response();
+        if let Err(status) = router.check_handoff_token(&headers) {
+            return status.into_response();
+        }
+        let (session_key, reason);
+        if let Some(id) = body.get("session_id").and_then(|v| v.as_str()).filter(|id| !id.is_empty()) {
+            let sessions = router.live_sessions.read().await;
+            let Some(live) = sessions.values().find(|live| live.id == id) else {
+                return Json(json!({ "sealed": false })).into_response();
+            };
+            session_key = live.session_key.clone();
+            reason = "manual";
+        } else if let Some(key) = body.get("session_key").and_then(|v| v.as_str()).filter(|key| !key.is_empty()) {
+            session_key = key.to_string();
+            reason = "wrapper_exit";
+        } else {
+            return (StatusCode::BAD_REQUEST, Json(json!({"error": "session_id or session_key is required"}))).into_response();
         }
 
-        match router.seal_session(session_key, reason).await {
-            Some(record) => (StatusCode::OK, Json(json!({ "sealed": true, "handoff": record }))).into_response(),
-            None => (StatusCode::OK, Json(json!({ "sealed": false }))).into_response(),
+        match router.seal_session(&session_key, reason).await {
+            Some(record) => Json(json!({
+                "sealed": true,
+                "handoff": {
+                    "commit_count": record.commits.len(),
+                    "file_count": record.files_touched.len(),
+                    "turn_count": record.turn_count,
+                    "has_uncommitted_work": !record.uncommitted.is_empty()
+                }
+            })).into_response(),
+            None => Json(json!({ "sealed": false })).into_response(),
         }
     }
 
-    /// `GET /session/live` — in-flight sessions, for the desktop UI and `keyking handoff`.
-    pub async fn handle_session_live(State(router): State<Arc<Self>>) -> Response {
-        let sessions = router.live_session_list().await;
-        (StatusCode::OK, Json(json!({ "sessions": sessions }))).into_response()
+    /// Show only the fields the authenticated CLI needs to display and seal sessions.
+    pub async fn handle_session_live(State(router): State<Arc<Self>>, headers: HeaderMap) -> Response {
+        if let Err(status) = router.check_handoff_token(&headers) {
+            return status.into_response();
+        }
+        let sessions: Vec<_> = router.live_session_list().await.iter().map(|live| json!({
+            "id": live.id,
+            "project_id": live.project_id,
+            "harness": live.harness,
+            "started_at": live.started_at,
+            "turn_count": live.turn_count
+        })).collect();
+        Json(json!({ "sessions": sessions })).into_response()
     }
 
     pub async fn handle_models(State(_router): State<Arc<Self>>) -> impl IntoResponse {
@@ -2120,7 +2187,14 @@ mod tests {
 
     #[tokio::test]
     async fn tracks_every_turn_not_just_the_injected_one() {
-        let (_dir, _proj, router) = handoff_fixture();
+        let (dir, _proj, router) = handoff_fixture();
+        crate::proxy::handoff::save_settings(
+            dir.path(),
+            &crate::proxy::handoff::HandoffSettings {
+                llm_summary_enabled: true,
+                ..Default::default()
+            },
+        ).unwrap();
         let key = "kk-proj-prj_h1-sess0001";
 
         for i in 0..3 {
@@ -2189,9 +2263,26 @@ mod tests {
 
         assert!(router.live_session_list().await.is_empty(), "sealed session must leave the ledger");
 
-        let stored = crate::proxy::handoff::load_handoffs(&dir.path().join("handoffs.json"));
+        let stored = crate::proxy::handoff::load_handoffs(&dir.path().join("handoffs.json")).unwrap();
         assert_eq!(stored.len(), 1);
         assert_eq!(stored[0].project_id, "prj_h1");
+    }
+
+    #[tokio::test]
+    async fn a_failed_save_keeps_the_session_available_for_retry() {
+        let (dir, _project, router) = handoff_fixture();
+        let key = "kk-proj-prj_h1-retryseal";
+        let mut req = req_with(vec![json!({"role": "user", "content": "save this"})]);
+        router.maybe_inject_context(key, &mut req).await;
+
+        let file = dir.path().join("handoffs.json");
+        std::fs::write(&file, b"invalid record").unwrap();
+        assert!(router.seal_session(key, "manual").await.is_none());
+        assert_eq!(router.live_session_list().await.len(), 1);
+
+        std::fs::remove_file(file).unwrap();
+        assert!(router.seal_session(key, "manual").await.is_some());
+        assert!(router.live_session_list().await.is_empty());
     }
 
     #[tokio::test]
@@ -2203,7 +2294,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_sealed_handoff_is_replayed_into_the_next_session() {
-        let (_dir, project_dir, router) = handoff_fixture();
+        let (dir, project_dir, router) = handoff_fixture();
 
         // Session one does some work and seals.
         let first = "kk-proj-prj_h1-sessaaa1";
@@ -2218,6 +2309,17 @@ mod tests {
 
         // Session two must be told about it on its very first turn.
         let second = "kk-proj-prj_h1-sessbbb2";
+        let mut local_only = req_with(vec![json!({"role": "user", "content": "continue"})]);
+        router.maybe_inject_context("kk-proj-prj_h1-localonly", &mut local_only).await;
+        let private = local_only.messages[0]["content"].as_str().unwrap();
+        assert!(!private.contains("Session Handoff"));
+        assert!(!private.contains("wire the seal endpoint"));
+
+        crate::proxy::handoff::save_settings(
+            dir.path(),
+            &crate::proxy::handoff::HandoffSettings { replay_enabled: true, ..Default::default() },
+        ).unwrap();
+
         let mut req2 = req_with(vec![json!({"role": "user", "content": "continue"})]);
         router.maybe_inject_context(second, &mut req2).await;
 
@@ -2229,7 +2331,11 @@ mod tests {
 
     #[tokio::test]
     async fn first_ever_session_is_told_there_is_no_history() {
-        let (_dir, _proj, router) = handoff_fixture();
+        let (dir, _proj, router) = handoff_fixture();
+        crate::proxy::handoff::save_settings(
+            dir.path(),
+            &crate::proxy::handoff::HandoffSettings { replay_enabled: true, ..Default::default() },
+        ).unwrap();
         let mut req = req_with(vec![json!({"role": "user", "content": "start"})]);
         router.maybe_inject_context("kk-proj-prj_h1-sessfirst", &mut req).await;
 
@@ -2261,7 +2367,7 @@ mod tests {
         assert_eq!(live.len(), 1, "only the stale session should be swept");
         assert_eq!(live[0].session_key, fresh);
 
-        let stored = crate::proxy::handoff::load_handoffs(&dir.path().join("handoffs.json"));
+        let stored = crate::proxy::handoff::load_handoffs(&dir.path().join("handoffs.json")).unwrap();
         assert_eq!(stored.len(), 1);
         assert_eq!(stored[0].seal_reason, "idle_timeout");
     }
@@ -2340,6 +2446,31 @@ mod tests {
         serde_json::from_slice(&bytes).unwrap()
     }
 
+    fn handoff_headers(router: &ProxyRouter) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert("authorization", format!("Bearer {}", router.handoff_token).parse().unwrap());
+        headers
+    }
+
+    #[tokio::test]
+    async fn session_endpoints_require_the_dedicated_credential() {
+        let (_dir, _project, router) = handoff_fixture();
+        for credential in ["", "Bearer kk-zero-config", "Bearer wrong"] {
+            let mut headers = HeaderMap::new();
+            headers.insert("authorization", credential.parse().unwrap());
+            let open = ProxyRouter::handle_session_open(
+                State(router.clone()), headers.clone(), Json(json!({})),
+            ).await;
+            let seal = ProxyRouter::handle_session_seal(
+                State(router.clone()), headers.clone(), Json(json!({})),
+            ).await;
+            let live = ProxyRouter::handle_session_live(State(router.clone()), headers).await;
+            for response in [open, seal, live] {
+                assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+            }
+        }
+    }
+
     #[tokio::test]
     async fn session_open_endpoint_matches_the_cli_payload_shape() {
         let (_dir, _proj, router) = handoff_fixture();
@@ -2347,6 +2478,7 @@ mod tests {
         // Exactly what handoff.js posts to /session/open.
         let resp = ProxyRouter::handle_session_open(
             State(router.clone()),
+            handoff_headers(&router),
             Json(json!({ "session_key": "kk-proj-prj_h1-httpopen", "harness": "claude" })),
         )
         .await;
@@ -2360,10 +2492,10 @@ mod tests {
     async fn session_endpoints_reject_a_missing_session_key() {
         let (_dir, _proj, router) = handoff_fixture();
 
-        let opened = ProxyRouter::handle_session_open(State(router.clone()), Json(json!({}))).await;
+        let opened = ProxyRouter::handle_session_open(State(router.clone()), handoff_headers(&router), Json(json!({}))).await;
         assert_eq!(opened.status(), StatusCode::BAD_REQUEST);
 
-        let sealed = ProxyRouter::handle_session_seal(State(router.clone()), Json(json!({}))).await;
+        let sealed = ProxyRouter::handle_session_seal(State(router.clone()), handoff_headers(&router), Json(json!({}))).await;
         assert_eq!(sealed.status(), StatusCode::BAD_REQUEST);
     }
 
@@ -2374,6 +2506,7 @@ mod tests {
 
         ProxyRouter::handle_session_open(
             State(router.clone()),
+            handoff_headers(&router),
             Json(json!({ "session_key": key, "harness": "aider" })),
         )
         .await;
@@ -2387,17 +2520,18 @@ mod tests {
 
         let resp = ProxyRouter::handle_session_seal(
             State(router.clone()),
-            Json(json!({ "session_key": key, "reason": "wrapper_exit" })),
+            handoff_headers(&router),
+            Json(json!({ "session_id": router.live_session_list().await[0].id })),
         )
         .await;
 
         let body = body_of(resp).await;
         assert_eq!(body["sealed"], json!(true));
         // Fields handoff.js reads off the returned record.
-        assert!(body["handoff"]["commits"].as_array().unwrap().len() == 1);
-        assert!(body["handoff"]["files_touched"].is_array());
+        assert_eq!(body["handoff"]["commit_count"], 1);
+        assert!(body["handoff"]["file_count"].is_number());
         assert!(body["handoff"]["turn_count"].is_number());
-        assert!(body["handoff"]["uncommitted"].is_string());
+        assert!(body["handoff"]["has_uncommitted_work"].is_boolean());
     }
 
     #[tokio::test]
@@ -2406,6 +2540,7 @@ mod tests {
 
         let resp = ProxyRouter::handle_session_seal(
             State(router.clone()),
+            handoff_headers(&router),
             Json(json!({ "session_key": "kk-proj-prj_h1-nothinghere" })),
         )
         .await;
@@ -2419,14 +2554,17 @@ mod tests {
         let (_dir, _proj, router) = handoff_fixture();
         router.open_session("kk-proj-prj_h1-httplive", "opencode").await;
 
-        let resp = ProxyRouter::handle_session_live(State(router.clone())).await;
+        let resp = ProxyRouter::handle_session_live(State(router.clone()), handoff_headers(&router)).await;
         let body = body_of(resp).await;
 
         let sessions = body["sessions"].as_array().unwrap();
         assert_eq!(sessions.len(), 1);
         assert_eq!(sessions[0]["harness"], json!("opencode"));
         assert_eq!(sessions[0]["project_id"], json!("prj_h1"));
-        assert!(sessions[0]["session_key"].is_string());
+        assert!(sessions[0]["id"].is_string());
+        for field in ["session_key", "project_path", "objective", "last_user_message"] {
+            assert!(sessions[0].get(field).is_none());
+        }
         assert!(sessions[0]["started_at"].is_number());
         assert!(sessions[0]["turn_count"].is_number());
     }
