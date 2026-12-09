@@ -12,6 +12,7 @@ dist/
 build/
 *.log
 *.lock
+*.tgz
 package-lock.json
 yarn.lock
 pnpm-lock.yaml
@@ -36,7 +37,10 @@ venv/
 .DS_Store
 Thumbs.db
 
-# Key King specific
+# KeyKing local state & scratch scripts
 vault.json
 *.key
 *.secret
+/test_*.js
+/test_*.sh
+/test_*.rs
