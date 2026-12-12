@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 3.1.2 (unreleased)
 
 - Respect positive `maxRetries` on explicit rules as well as auto routing. Only tiers that actually make an attempt consume the tier budget.
 - Skip unavailable keys, honour positive 429 Retry-After delays without shortening them and permit a single recovery probe per key. When every key is blocked, return an empty attempt list and a wait hint if known. Cooldowns are per client.
