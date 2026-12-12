@@ -3,7 +3,7 @@ import type { Provider, FailureKind } from "./types.js";
 export type CircuitState =
   | { status: "Closed" }
   | { status: "Open"; until: number; failureDuration: number }
-  | { status: "HalfOpen"; failureDuration: number };
+  | { status: "HalfOpen"; failureDuration: number; owner?: symbol };
 
 /** ±15% random jitter so a fleet of keys tripped at once don't all recover on the same tick. */
 function withJitter(ms: number): number {
@@ -34,16 +34,25 @@ const COOLDOWN_CAP: Record<FailureKind, number> = {
 
 export class CircuitBreaker {
   private states = new Map<string, CircuitState>();
-  /** key → (model → unix-ms the lock lifts). A 429/404 on one model must not kill the whole key. */
+  /** key → (wire model → unix-ms the lock lifts). A missing model must not disable the key. */
   private modelLocks = new Map<string, Map<string, number>>();
 
-  trip(keyId: string, durationMs: number) {
+  trip(keyId: string, durationMs: number, providerDirected = false) {
     const d = Math.max(0, durationMs);
-    this.states.set(keyId, {
-      status: "Open",
-      until: Date.now() + withJitter(d),
-      failureDuration: d,
-    });
+    const until = Date.now() + (providerDirected ? d : withJitter(d));
+    // Concurrent requests can finish out of order. A shorter backoff must not
+    // invalidate a longer, still-active Retry-After.
+    const previous = this.states.get(keyId);
+    if (previous?.status === "Open" && previous.until > until) return;
+    this.states.set(keyId, { status: "Open", until, failureDuration: d });
+  }
+
+  /** A local wait hint, never a reservation. An in-flight probe has no known end. */
+  retryAfterMs(keyId: string, model: string): number | undefined {
+    const state = this.states.get(keyId);
+    if (state?.status === "HalfOpen") return undefined;
+    const lockedUntil = this.modelLocks.get(keyId)?.get(model.toLowerCase()) ?? 0;
+    return Math.max(0, Math.max(lockedUntil, state?.status === "Open" ? state.until : 0) - Date.now());
   }
 
   /**
@@ -53,31 +62,36 @@ export class CircuitBreaker {
    */
   isAvailable(keyId: string): boolean {
     const state = this.states.get(keyId);
-    if (!state || state.status !== "Open") return true;
-    return Date.now() >= state.until;
+    return !state || state.status === "Closed" || (state.status === "Open" && Date.now() >= state.until);
   }
 
   /**
    * Transition an elapsed-Open key to HalfOpen and report whether it may be tried.
-   * The router calls this for exactly one key when every key for a provider is cooling,
-   * so a recovering provider gets a single probe instead of a thundering herd.
+   * Called just before dispatch so only one request probes a recovering key.
    */
-  probe(keyId: string): boolean {
+  probe(keyId: string, owner?: symbol): boolean {
     const state = this.states.get(keyId);
-    if (!state) return true;
-    if (state.status === "Closed" || state.status === "HalfOpen") return true;
+    if (!state || state.status === "Closed") return true;
+    if (state.status === "HalfOpen") return false;
     if (Date.now() >= state.until) {
-      this.states.set(keyId, { status: "HalfOpen", failureDuration: state.failureDuration });
+      this.states.set(keyId, { status: "HalfOpen", failureDuration: state.failureDuration, owner });
       return true;
     }
     return false;
   }
 
-  recordSuccess(keyId: string) {
+  /** Cancellation, a bad request or a model lock tells us nothing about key health. */
+  releaseProbe(keyId: string, owner?: symbol) {
     const state = this.states.get(keyId);
-    if (state?.status === "HalfOpen") {
-      this.states.set(keyId, { status: "Closed" });
-    } else if (state?.status === "Open" && Date.now() >= state.until) {
+    if (state?.status === "HalfOpen" && state.owner === owner) {
+      this.states.set(keyId, { status: "Open", until: 0, failureDuration: state.failureDuration });
+    }
+  }
+
+  recordSuccess(keyId: string, owner?: symbol) {
+    const state = this.states.get(keyId);
+    // An older in-flight response must not release someone else's probe.
+    if (state?.status === "HalfOpen" && state.owner === owner) {
       this.states.set(keyId, { status: "Closed" });
     }
   }
@@ -91,7 +105,7 @@ export class CircuitBreaker {
     if (kind === "model") return; // not a key-level fault
 
     if (kind === "ratelimit" && retryAfterMs && retryAfterMs > 0) {
-      this.trip(keyId, Math.min(retryAfterMs, COOLDOWN_CAP.ratelimit));
+      this.trip(keyId, retryAfterMs, true);
       return;
     }
 

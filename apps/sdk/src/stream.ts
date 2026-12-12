@@ -6,11 +6,11 @@ import type {
   Provider,
 } from "./types.js";
 import { ProviderError, RequestAbortedError } from "./types.js";
-import { classifyHttpFailure } from "./failure.js";
+import { classifyHttpFailure, errorStatus } from "./failure.js";
 
 // ─── Per-attempt abort control ───────────────────────────────────────────────
 
-export type AbortReason = "caller" | "ttfb" | "idle" | "timeout" | "cleanup";
+export type AbortReason = "caller" | "ttfb" | "idle" | "timeout" | "deadline" | "cleanup";
 
 /** Internal marker thrown by guarded reads when the attempt's signal fired. */
 class AttemptAborted extends Error {
@@ -27,6 +27,7 @@ class AttemptAborted extends Error {
  */
 export class AttemptControl {
   readonly controller = new AbortController();
+  httpRequests = 0;
   reason?: AbortReason;
   private clears = new Set<() => void>();
   private detach?: () => void;
@@ -116,6 +117,9 @@ export function mapUpstreamFailure(
 ): ProviderError | RequestAbortedError {
   if (err instanceof ProviderError || err instanceof RequestAbortedError) return err;
   if (attempt.reason === "caller") return new RequestAbortedError();
+  if (attempt.reason === "deadline") {
+    return new ProviderError("Request deadline exceeded before the first stream chunk", provider, undefined, { kind: "timeout" });
+  }
   if (attempt.reason === "ttfb" || attempt.reason === "timeout") {
     return new ProviderError(
       `Request to ${provider} timed out${limits.timeoutMs ? ` after ${limits.timeoutMs}ms` : ""}`,
@@ -201,6 +205,13 @@ export class SSEReader {
       const block = this.buf.slice(0, idx);
       this.buf = this.buf.slice(idx + 2);
 
+      // A gateway can return a plain JSON error instead of an SSE envelope.
+      // Preserve its classification rather than reporting an empty stream.
+      if (block.trimStart().startsWith("{")) {
+        try {
+          if (JSON.parse(block)?.error) return { event: "error", data: block };
+        } catch { /* non-SSE chatter */ }
+      }
       let event = "";
       const data: string[] = [];
       for (const line of block.split("\n")) {
@@ -294,10 +305,10 @@ export class OpenAIChunkSource extends BaseSource {
         continue; // not a JSON frame — ignore rather than kill the stream
       }
 
-      if (parsed && parsed.error) {
-        const e = parsed.error;
+      if (parsed?.error || ev.event === "error") {
+        const e = parsed?.error ?? parsed ?? {};
         const detail = e?.message || (typeof e === "string" ? e : JSON.stringify(e));
-        const status = typeof e?.status === "number" ? e.status : typeof e?.code === "number" ? e.code : undefined;
+        const status = errorStatus(e) ?? errorStatus(parsed ?? {});
         throw new ProviderError(
           `${this.opts.provider} stream error: ${this.opts.redact(String(detail))}`,
           this.opts.provider,
@@ -498,8 +509,9 @@ export class AnthropicStreamTranslator {
     const type: string = eventName || p?.type || "";
 
     if (type === "error" || p?.type === "error") {
-      const info = anthropicErrorInfo(p?.error?.type);
       const detail = p?.error?.message || p?.message || (typeof p?.error === "string" ? p.error : dataStr);
+      const status = errorStatus(p?.error ?? {}) ?? errorStatus(p ?? {});
+      const info = status ? { status, kind: classifyHttpFailure(status, String(detail)) } : anthropicErrorInfo(p?.error?.type);
       throw new ProviderError(`Anthropic stream error: ${this.redact(String(detail))}`, this.provider, info.status, {
         kind: info.kind,
       });
@@ -567,8 +579,9 @@ export class AnthropicStreamTranslator {
     return out;
   }
 
-  /** Upstream closed: guarantee a terminal chunk (and usage, if any was seen). */
+  /** Complete an existing message, but don't invent one after keepalives alone. */
   finish(): ChatCompletionChunk[] {
+    if (!this.roleSent && !this.finishEmitted) return [];
     const out: ChatCompletionChunk[] = [];
     if (!this.finishEmitted) {
       this.finishEmitted = true;
@@ -660,6 +673,8 @@ export interface RoutedStreamOptions {
     usageMissing: boolean;
     ttfbMs?: number;
   }): void;
+  /** Routing start, including earlier attempts and the fetch for response headers. */
+  startedAt?: number;
   now(): number;
 }
 
@@ -675,18 +690,22 @@ export class RoutedStream implements AsyncGenerator<ChatCompletionChunk, void, u
   private ended = false;
   private finished = false;
   private firstOut = true;
+  private priming = true;
+  private pendingRead = Promise.resolve();
   private lastId = `chatcmpl-${Date.now()}`;
   private lastCreated = Math.floor(Date.now() / 1000);
   private ttfbMs?: number;
   private readonly t0: number;
   private readonly onAbort = () => {
-    if (this.o.attempt.reason === "caller") {
+    // During prime() the router still owns the attempt and its completion
+    // receipt. Let it catch the cancellation and record the attempt first.
+    if (!this.priming && this.o.attempt.reason === "caller") {
       void this.terminate({ aborted: true, error: new RequestAbortedError() });
     }
   };
 
   constructor(private readonly o: RoutedStreamOptions) {
-    this.t0 = o.now();
+    this.t0 = o.startedAt ?? o.now();
     o.attempt.signal.addEventListener("abort", this.onAbort, { once: true });
   }
 
@@ -698,6 +717,8 @@ export class RoutedStream implements AsyncGenerator<ChatCompletionChunk, void, u
   async prime(): Promise<void> {
     try {
       await this.fill();
+      if (this.o.attempt.reason === "caller") throw new RequestAbortedError();
+      this.priming = false;
     } catch (err) {
       this.finished = true;
       this.o.attempt.signal.removeEventListener("abort", this.onAbort);
@@ -710,7 +731,12 @@ export class RoutedStream implements AsyncGenerator<ChatCompletionChunk, void, u
   private async fill(): Promise<void> {
     while (this.queue.length === 0 && !this.ended) {
       const chunk = await this.o.source.next();
-      if (this.ttfbMs === undefined) this.ttfbMs = this.o.now() - this.t0;
+      if (this.ttfbMs === undefined) {
+        if (chunk === null) {
+          throw new ProviderError("Stream ended before the first chunk", this.o.provider, undefined, { kind: "server" });
+        }
+        this.ttfbMs = this.o.now() - this.t0;
+      }
       if (chunk === null) {
         this.ended = true;
         this.queue.push(this.makeFinal());
@@ -751,11 +777,20 @@ export class RoutedStream implements AsyncGenerator<ChatCompletionChunk, void, u
     return final;
   }
 
-  async next(): Promise<IteratorResult<ChatCompletionChunk, void>> {
+  // Like a native async generator, next() calls are FIFO. return()/abort
+  // must still be able to interrupt an outstanding, possibly stalled read.
+  next(): Promise<IteratorResult<ChatCompletionChunk, void>> {
+    const read = this.pendingRead.then(() => this.readNext());
+    this.pendingRead = read.then(() => {}, () => {});
+    return read;
+  }
+
+  private async readNext(): Promise<IteratorResult<ChatCompletionChunk, void>> {
     if (this.finished) return { value: undefined, done: true };
     try {
       await this.fill();
     } catch (err) {
+      if (this.finished) return { value: undefined, done: true };
       const mapped = this.o.mapError(err);
       if (mapped instanceof RequestAbortedError) {
         await this.terminate({ aborted: true, error: mapped });

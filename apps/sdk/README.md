@@ -2,19 +2,19 @@
 
 **Zero-Trust Serverless SDK for KeyKing** — Route LLM API calls with automatic failover, no proxy needed.
 
-Use your encrypted KeyKing vault directly in serverless environments like Vercel, AWS Lambda, and Cloudflare Workers. No sidecar, no proxy server, no plaintext keys in your codebase.
+Use your encrypted KeyKing vault in Node.js serverless environments like Vercel Node functions and AWS Lambda. Edge runtimes require separate compatibility testing. No sidecar, no proxy server, no plaintext keys in your codebase.
 
 ---
 
 ## Features
 
 - 🔒 **Zero-trust encryption** — Your API keys are AES-256-GCM encrypted. Decrypted only in memory at runtime.
-- 🔄 **Smart fallback routing** — Automatic failover on 429 / 5xx / timeout / network errors. In auto mode the cascade walks **every** provider tier you hold a key for, not a fixed 3.
-- ⏳ **`Retry-After`-aware backoff** — a rate-limited key cools for exactly as long as the provider asked (with jitter), not a blanket 60s.
+- 🔄 **Smart fallback routing** — Automatic failover on 429 / 5xx / timeout / network errors. Auto mode tries up to eight eligible provider tiers by default.
+- ⏳ **`Retry-After`-aware backoff** — a rate-limited key cools for at least as long as a positive `Retry-After` requests. Local backoff uses jitter when the header is absent.
 - 🎯 **Per-model lockout** — a 404 / "unknown model" locks just that `(key, model)` pair; the key keeps serving every other model.
-- 🧭 **Structured routing facts** — every response (and the first and final stream chunks) carries `_keyking`: `{ provider, model, requested_model, fallback, attempts[], latency_ms, ttfb_ms }` — everything a metering layer needs to bill what actually happened.
-- 📊 **Token usage on every stream** — usage is always requested (`stream_options.include_usage`) and delivered on the final chunk; if a provider still sends none, `usage_missing: true` is set instead of inventing numbers.
-- 🛑 **Cancellable** — pass an `AbortSignal` and the upstream request stops, so cost stops accruing.
+- 🧭 **Structured routing facts** — every response (and the first and final stream chunks) carries `_keyking`: `{ provider, model, requested_model, fallback, attempts[], latency_ms, ttfb_ms }` — routing evidence for a metering layer, not a provider billing statement.
+- 📊 **Stream usage reporting** — where supported, usage is requested by default (`stream_options.include_usage`) and delivered on the final chunk; if a provider still sends none, `usage_missing: true` is set instead of inventing numbers.
+- 🛑 **Cancellable** — pass an `AbortSignal` to cancel the client request. Actual billing depends on the provider.
 - 🤖 **255+ providers** — OpenAI, Anthropic, Groq, Gemini, Mistral, xAI, DeepSeek, OpenRouter, Cohere and the full KeyKing catalog, with real OpenAI ⇆ Anthropic request/response/stream translation (tools included).
 - 📦 **Zero runtime dependencies** — Only Web Crypto (`globalThis.crypto.subtle`) and native `fetch`. Built and tested for the **Node.js runtime** (Vercel Node functions, AWS Lambda, plain Node) with no server process — see [Requirements](#requirements).
 - ⚡ **OpenAI-compatible API** — Drop-in interface: `keyking.chat.completions.create()`.
@@ -94,7 +94,7 @@ console.log(response.choices[0].message.content);
 
 1. **Decrypt** — On first call, the SDK decrypts your vault using PBKDF2 + AES-256-GCM (same algorithm as the Rust desktop app).
 2. **Route** — The model name determines which provider to use (e.g., `gpt-4o` → OpenAI, `claude-3-opus` → Anthropic).
-3. **Fallback** — If the primary provider returns 429 or 5xx, the SDK automatically tries the next available provider with an equivalent model.
+3. **Fallback** — On a retryable error, try the next eligible key for the same route before moving on to another configured provider/model.
 
 ---
 
@@ -110,9 +110,9 @@ console.log(response.choices[0].message.content);
 | `timeoutMs`    | `number`        | `timeout`                    | Streams: max wait for the **first byte**. Not a total-duration limit — a healthy stream can run as long as it needs. |
 | `idleTimeoutMs`| `number`        | `30000`                      | Streams: max gap between chunks once the stream has started. A stall aborts the upstream request and throws a retryable `ProviderError` (`kind: "timeout"`). |
 | `onComplete`   | `(info) => void`| `undefined`                  | Called exactly once per `create()` call — success, failure, early stop or abort. See [Metering](#metering-usage-routing-facts-and-onComplete). |
-| `overallTimeout` | `number`      | `120000`                     | Deadline across the whole fallback cascade in ms |
-| `maxRetries`   | `number`        | _auto_                       | Hard cap on provider tiers to try. Unset = walk every tier that has a key (safety cap 8). |
-| `keysPerTier`  | `number`        | `2`                          | Distinct keys to try per provider before cascading |
+| `overallTimeout` | `number`      | `120000`                     | Deadline across routing attempts in ms. Streams: through the first deliverable chunk, not the rest of a healthy stream. |
+| `maxRetries`   | `number`        | _auto_                       | Positive integer limiting eligible tiers in **both** modes. Unset or 0: up to 8 auto tiers, or all explicit rules. No available keys = no tier charged. |
+| `keysPerTier`  | `number`        | _all available_              | Distinct keys to try per provider before cascading, bounded by `overallTimeout`. Set an explicit number to cap attempts. |
 | `routingRules` | `RoutingRule[]` | `undefined`                  | Array of `{ provider, model }` pairs for strict, ordered fallback routing. If provided, disables default auto-mapping fallback behavior. |
 | `debug`        | `boolean`       | `false`                      | Log routing decisions to stderr      |
 
@@ -168,9 +168,9 @@ _keyking: {
   model: string;             // model that actually served it (what you should price)
   requested_model: string;   // what the caller asked for
   fallback: boolean;         // true if the serving provider/model differs from the first route tried
-  attempts: Array<{ provider; model; ok; status?; error_code?; error? }>;
+  attempts: Array<{ provider; model; ok; http_requests?; status?; error_code?; error? }>;
   latency_ms: number;        // total; streams also get ttfb_ms
-  ttfb_ms?: number;
+  ttfb_ms?: number;          // routing start to first chunk, including previous attempts and response headers
   usage_missing?: boolean;   // provider reported no usage — `usage` is left undefined, never invented
   dropped_params?: string[]; // request fields this route can't take, removed instead of causing a 400
 }
@@ -178,7 +178,9 @@ _keyking: {
 
 - **Non-stream**: attached to the response.
 - **Stream**: every chunk's `model` is the model actually used. `_keyking` is on the **first** chunk (partial: latency so far) and on the **final** chunk, which also carries `usage` (`choices: []`).
-- `attempts` lists every route tried in order, so you can log exactly why the cascade landed where it did. `error_code` is one of `ratelimit`, `server`, `timeout`, `network`, `auth`, `model`, `client`.
+- `attempts` lists every route tried in order, so you can log exactly why the cascade landed where it did. `error_code` is one of `ratelimit`, `server`, `timeout`, `network`, `auth`, `model`, `client`, `aborted`.
+- `attempts[].http_requests` counts calls to `fetch` for that key. A stream-options compatibility retry can make two calls on one key; neither the tier limit nor the key limit is a hard limit on HTTP requests. A fetch call is not proof of a charge.
+- A stream's first receipt is provisional. If that answer breaks, the thrown `ProviderError` and `onComplete` show the interrupted attempt as failed. The SDK never retries after it has started serving a stream.
 - `create({ stream: true })` resolves once the **first chunk** has arrived from the provider (that is what makes failover before the first chunk possible).
 
 ### Metering: usage, routing facts and `onComplete`
@@ -241,10 +243,10 @@ Groq's `x_groq.usage` is honoured when top-level usage is absent.
 
 ```typescript
 // Get available providers from vault
-keyking.providers; // ["OpenAI", "Groq", "Anthropic"]
+await keyking.getProviders(); // ["OpenAI", "Groq", "Anthropic"]
 
 // Check if a provider is available
-keyking.hasProvider("OpenAI"); // true
+await keyking.hasProvider("OpenAI"); // true; case-insensitive, not a live quota check
 
 // Resolve which provider handles a model
 keyking.resolveModel("gpt-4o"); // "OpenAI"
@@ -257,7 +259,7 @@ keyking.resolveModel("claude-3-opus"); // "Anthropic"
 import { decryptVault, resolveProvider } from "keyking-sdk";
 
 // Decrypt vault manually
-const entries = decryptVault(vaultString, password);
+const entries = await decryptVault(vaultString, password);
 // [{ provider: "OpenAI", key: "sk-..." }, ...]
 
 // Resolve model → provider
@@ -279,23 +281,42 @@ resolveProvider("gpt-4o"); // "OpenAI"
 | DeepSeek   | `deepseek*`                       | `api.deepseek.com`                |
 | OpenRouter | *(fallback only)*                 | `openrouter.ai`                   |
 | Cohere     | `command*`, `cohere*`             | `api.cohere.ai`                   |
+| Inception  | `mercury*`, `inception*`          | `api.inceptionlabs.ai`            |
 
 ---
 
 ## Fallback Behavior
 
-**Only retryable failures cascade**: `429`, `5xx`, network errors, time-to-first-byte / idle timeouts, and `404` (model not on this route). `400`, `401` and `403` **never** fall back — they mean the request or credential is wrong, and another route would only bill a bogus retry. They throw a `ProviderError` (`retryable: false`, `status`, `attempts`) immediately. When every retryable route is exhausted (or `overallTimeout` passes) the SDK throws `AllProvidersFailedError` with the full `attempts` list.
+**Multiple keys for one provider:** put every credential in your vault with the same provider name. On a retryable failure such as `429` (rate limit or exhausted quota), the SDK tries the other available keys for that provider and model before changing providers. By default it tries all available distinct keys, within `overallTimeout`; `keysPerTier` can cap this. Cooling and model-locked keys are skipped, even when every key is cooling. The first request after a key's cooldown probes it; concurrent requests skip that key until the probe resolves. `_keyking.attempts` records key attempts without exposing credentials; `_keyking.fallback` remains `false` when the provider and model stay the same.
+
+Starting with **3.1.1**, no `keysPerTier` configuration is needed. For example, to limit routing to a single Inception model but still use the entire eligible pool:
+
+```typescript
+const keyking = new KeyKing({
+  vault: process.env.KEYKING_VAULT,
+  password: process.env.KEYKING_PASSWORD,
+  routingRules: [{ provider: "Inception", model: "mercury-2" }], // use a model your account supports
+  maxRetries: 1, // one tier, not one key
+});
+```
+
+With 20 eligible Inception credentials, 19 consecutive `429` responses and then success produce 20 attempts, `fallback: false`, and one answer, provided the deadline permits it. More capacity is available only when those credentials have independent provider quota allocations; multiple keys sharing a billing account or quota pool do not create extra quota. This is sequential failover, and streaming can switch keys only before the first chunk is delivered.
+
+**Only retryable failures cascade**: `429`, `5xx`, network errors, time-to-first-byte / idle timeouts, and `404` (model not on this route). `400`, `401`, `402` (payment required) and `403` do **not** automatically fall back. The vault does not identify billing boundaries. The SDK cannot infer that another credential belongs to a separately authorized account. They throw a `ProviderError` (`retryable: false`, `statusCode`, `attempts`) immediately. When every retryable route is exhausted (or `overallTimeout` passes) the SDK throws `AllProvidersFailedError` with the full `attempts` list.
+
+If all matching keys are temporarily unavailable before dispatch, `AllProvidersFailedError.attempts` is empty. Inspect `error.errors[0]?.retryAfterMs` for a known wait; an in-flight probe has no fixed end time. An absent matching provider still gives `NoProviderError`. Reuse the same `KeyKing` client to retain this state. Separate processes and serverless isolates do not share cooldowns.
 
 **Streams: failover is allowed only before the first chunk is yielded to the caller.** A `429`, 5xx, network error, or stall before that moment moves on to the next route. After the first chunk, a failure **throws** (`ProviderError`, e.g. `kind: "timeout"` for an idle stall) — the SDK never silently switches provider mid-answer, because that would corrupt both the text and the billing. What differs per failure is how the **key** that just failed is treated afterwards:
 
 | Failure | Key cooldown | Model mapping |
 |---|---|---|
-| `429` with `Retry-After` | exactly that long (+jitter), capped 5 min | — |
+| `429` with `Retry-After` | at least the positive provider delay, even beyond 5 min | — |
 | `429` without a header | 30s → doubles per repeat, capped 5 min | — |
 | `5xx` | 30s → doubles, capped 5 min | — |
 | timeout / network | ~5s → doubles, capped 60s | — |
 | `401` / `403` | 5 min (request is **not** retried elsewhere) | — |
 | `404` / "unknown model" | key untouched — only the `(key, model)` pair locks for 5 min | — |
+| `402` (payment required) | no automatic retry; check the billing account | — |
 | `400` (bad request shape) | none — a caller's bad request must not sideline a shared key; **no fallback** | — |
 
 - **OpenAI → Groq**: `gpt-4o` → `llama-3.3-70b-versatile` (and similar) automatically

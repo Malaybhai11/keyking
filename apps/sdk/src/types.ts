@@ -158,9 +158,11 @@ export interface RoutingAttempt {
   provider: string;
   model: string;
   ok: boolean;
-  /** HTTP status of a failed attempt, when there was one. */
+  /** Calls to fetch for this key, including any stream-options compatibility retry. */
+  http_requests?: number;
+  /** HTTP status or equivalent numeric code from a provider error envelope. */
   status?: number;
-  /** Failure classification of a failed attempt (`ratelimit`, `server`, `timeout`, `network`, `auth`, `model`, `client`). */
+  /** A FailureKind, or `aborted` if the caller cancelled an in-flight attempt. */
   error_code?: string;
   /** Redacted error message of a failed attempt. */
   error?: string;
@@ -178,11 +180,11 @@ export interface KeyKingMeta {
   requested_model: string;
   /** True when the serving provider/model differs from the first route tried. */
   fallback: boolean;
-  /** Every attempt in order, including the successful one (last). */
+  /** Every attempt in order, including the serving route (last). */
   attempts: RoutingAttempt[];
   /** Milliseconds since the call started (total for non-stream and final stream chunk; so far on the first chunk). */
   latency_ms: number;
-  /** Streams only: milliseconds until the first chunk arrived from upstream. */
+  /** Streams only: routing start to the first chunk, including earlier attempts. */
   ttfb_ms?: number;
   /** True when the provider reported no token usage; `usage` is then left undefined rather than invented. */
   usage_missing?: boolean;
@@ -341,15 +343,15 @@ export interface KeyKingConfig {
 
   /**
    * Maximum number of provider tiers to try before giving up.
-   * When unset, the SDK tries every tier that has a key in the vault
-   * (bounded by `overallTimeout` and an internal safety cap of 8).
-   * Set an explicit number to hard-limit the cascade.
+   * A positive integer caps both explicit rules and automatic routing.
+   * Unset or zero: up to 8 eligible auto tiers, or all explicit rules.
+   * Tiers with no available key do not consume this budget.
    */
   maxRetries?: number;
 
   /**
    * Distinct keys to try per provider tier before cascading to the next tier.
-   * Defaults to 2.
+   * Defaults to all available keys, bounded by `overallTimeout`.
    */
   keysPerTier?: number;
 
@@ -442,7 +444,7 @@ export class VaultDecryptionError extends KeyKingError {
 /** How an upstream attempt failed — drives circuit-breaker cooldown length. */
 export type FailureKind = "auth" | "ratelimit" | "timeout" | "network" | "server" | "model" | "client";
 
-/** Whether trying another route could help: 429, 5xx, network, timeout and 404-model — never 400/401/403. */
+/** Whether trying another route could help: 429, 5xx, network, timeout and 404-model — never 400/401/402/403. */
 export function isRetryableFailure(kind: FailureKind | undefined, status?: number): boolean {
   switch (kind) {
     case "ratelimit":

@@ -257,7 +257,12 @@ export class KeyKing {
    */
   async getProviders(): Promise<Provider[]> {
     const entries = await this.getEntries();
-    return [...new Set(entries.map((e) => e.provider))] as Provider[];
+    const providers = new Map<string, Provider>();
+    for (const { provider } of entries) {
+      const lookup = provider.toLowerCase();
+      if (!providers.has(lookup)) providers.set(lookup, provider);
+    }
+    return [...providers.values()];
   }
 
   /**
@@ -265,7 +270,8 @@ export class KeyKing {
    */
   async hasProvider(provider: Provider): Promise<boolean> {
     const entries = await this.getEntries();
-    return entries.some((e) => e.provider === provider);
+    const lookup = provider.toLowerCase();
+    return entries.some((e) => e.provider.toLowerCase() === lookup);
   }
 
   /**

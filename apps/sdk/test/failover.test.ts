@@ -12,6 +12,92 @@ const both = vault(["OpenAI", "sk-openai-1"], ["Groq", "gsk-groq-1"]);
 const finish = openaiChunk({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] });
 const okStream = () => sseResponse(sseBody([openaiChunk(), finish, "[DONE]"]));
 
+describe("same-provider key failover", () => {
+  const fiveKeys = vault(...[1, 2, 3, 4, 5].map((n): [string, string] => ["OpenAI", `sk-account-${n}`]));
+  const okJson = () => jsonResponse({
+    id: "x", object: "chat.completion", created: 1, model: "gpt-4o",
+    choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
+    usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+  });
+
+  it.each([
+    [1, false], [1, true], [12, false], [12, true], [50, false], [50, true],
+  ] as const)("automatically reaches the last of %i keys without a key limit (stream=%s)", async (count, stream) => {
+    const entries = vault(...Array.from({ length: count }, (_, n): [string, string] =>
+      ["OpenAI", `sk-pool-${String(n + 1).padStart(3, "0")}`]));
+    const lastKey = entries.at(-1)!.key;
+    const { calls } = mockFetch((c) => c.headers.Authorization === `Bearer ${lastKey}`
+      ? (stream ? okStream() : okJson())
+      : new Response("quota exhausted", { status: 429 }));
+    // The provider-tier budget must not limit the number of keys inside a tier.
+    const res: any = await routeRequest(userReq({ stream }), entries, cfg({ maxRetries: 1 }));
+    const meta = stream ? (await collect(res)).at(-1)!._keyking : res._keyking;
+    expect(meta.provider).toBe("OpenAI");
+    expect(meta.attempts).toHaveLength(count);
+    expect(meta.attempts.at(-1)).toMatchObject({ provider: "OpenAI", model: "gpt-4o", ok: true });
+    expect(calls.map((c) => c.headers.Authorization)).toEqual(entries.map((e) => `Bearer ${e.key}`));
+  });
+
+  it.each([false, true])("tries all five independent keys before changing providers (stream=%s)", async (stream) => {
+    const { calls } = mockFetch((c) => {
+      if (c.url.includes("openai.com") && c.headers.Authorization !== "Bearer sk-account-5") {
+        return new Response("quota exhausted", { status: 429, headers: { "retry-after": "60" } });
+      }
+      return stream ? okStream() : okJson();
+    });
+    const res: any = await routeRequest(userReq({ stream }), [...fiveKeys, ...vault(["Groq", "gsk-backup"])], cfg());
+    const meta = stream ? (await collect(res)).at(-1)!._keyking : res._keyking;
+    // `fallback` tracks provider/model changes; same-provider key rotation is in attempts.
+    expect(meta).toMatchObject({ provider: "OpenAI", model: "gpt-4o", fallback: false });
+    expect(meta.attempts).toEqual([
+      ...[1, 2, 3, 4].map(() => expect.objectContaining({ provider: "OpenAI", ok: false, status: 429 })),
+      expect.objectContaining({ provider: "OpenAI", ok: true }),
+    ]);
+    expect(calls.map((c) => c.headers.Authorization)).toEqual([
+      "Bearer sk-account-1", "Bearer sk-account-2", "Bearer sk-account-3", "Bearer sk-account-4", "Bearer sk-account-5",
+    ]);
+  });
+
+  it("skips exhausted accounts on later requests using the same client state", async () => {
+    const config = cfg({ routingRules: [rules[0]] });
+    const { calls } = mockFetch((c) => c.headers.Authorization === "Bearer sk-account-5"
+      ? okJson() : new Response("quota exhausted", { status: 429, headers: { "retry-after": "60" } }));
+    await routeRequest(userReq(), fiveKeys, config);
+    calls.length = 0;
+    const res: any = await routeRequest(userReq(), fiveKeys, config);
+    expect(res.choices[0].message.content).toBe("ok");
+    expect(res._keyking.attempts).toHaveLength(1);
+    expect(calls.map((c) => c.headers.Authorization)).toEqual(["Bearer sk-account-5"]);
+  });
+
+  it("honours an explicit keysPerTier cap", async () => {
+    mockFetch((c) => c.url.includes("openai.com") ? new Response("quota exhausted", { status: 429 }) : okJson());
+    const res: any = await routeRequest(userReq(), [...fiveKeys, ...vault(["Groq", "gsk-backup"])], cfg({ routingRules: rules, keysPerTier: 2 }));
+    expect(res._keyking.provider).toBe("Groq");
+    expect(res._keyking.attempts).toHaveLength(3);
+  });
+
+  it("includes every matching provider spelling and tries duplicate credentials once", async () => {
+    const { calls } = mockFetch((c) => c.headers.Authorization === "Bearer sk-account-5"
+      ? okJson() : new Response("quota exhausted", { status: 429 }));
+    const res: any = await routeRequest(userReq(), vault(
+      ["OpenAI", "sk-account-1"], ["openai", "sk-account-1"], ["OPENAI", "sk-account-5"],
+    ), cfg({ routingRules: [rules[0]] }));
+    expect(res._keyking.provider).toBe("OpenAI");
+    expect(calls.map((c) => c.headers.Authorization)).toEqual(["Bearer sk-account-1", "Bearer sk-account-5"]);
+  });
+
+  it("moves to the next provider after all five keys exhaust their quota", async () => {
+    mockFetch((c) => c.url.includes("openai.com") ? new Response("quota exhausted", { status: 429 }) : okJson());
+    const res: any = await routeRequest(userReq(), [...fiveKeys, ...vault(["Groq", "gsk-backup"])], cfg({ routingRules: rules }));
+    expect(res._keyking.provider).toBe("Groq");
+    expect(res._keyking.attempts).toEqual([
+      ...[1, 2, 3, 4, 5].map(() => expect.objectContaining({ provider: "OpenAI", ok: false, status: 429 })),
+      expect.objectContaining({ provider: "Groq", ok: true }),
+    ]);
+  });
+});
+
 describe("failover before the first chunk (D)", () => {
   it("429 on route 1 → route 2 serves; _keyking reports fallback, both attempts, route 2's model", async () => {
     const { calls } = mockFetch((c) =>

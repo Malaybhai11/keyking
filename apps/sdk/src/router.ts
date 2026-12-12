@@ -29,7 +29,7 @@ import {
   KeyKingError,
 } from "./types.js";
 
-import { classifyHttpFailure } from "./failure.js";
+import { classifyHttpFailure, errorStatus } from "./failure.js";
 import { makeRedactor, truncate, type Redactor } from "./redact.js";
 import {
   AttemptControl,
@@ -734,13 +734,17 @@ function buildUpstreamRequest(
     drop("stream_options");
   } else if (!supportsUsageOption) {
     drop("stream_options");
-  } else if (injectStreamUsage && !streamOptionsRejected.has(config.baseUrl)) {
+  } else if (!injectStreamUsage || streamOptionsRejected.has(config.baseUrl)) {
+    // An empty object has no caller-supplied option to preserve. Leaving it
+    // present repeats the exact same parameter rejection on the second POST.
+    if (body.stream_options && !Object.keys(body.stream_options).length) drop("stream_options");
+  } else {
     const so = body.stream_options;
     if (!so) {
       body.stream_options = { include_usage: true };
       injected = true;
     } else if (so.include_usage === undefined) {
-      body.stream_options = { include_usage: true, ...so };
+      body.stream_options = { ...so, include_usage: true };
       injected = true;
     }
   }
@@ -783,6 +787,17 @@ async function readText(response: Response, attempt: AttemptControl, maxChars = 
   }
 }
 
+/** A failed error-body read must not turn an authoritative HTTP status
+ * (especially a terminal 4xx) into a retryable network error. */
+async function errorText(response: Response, attempt: AttemptControl): Promise<string> {
+  try {
+    return await readText(response, attempt, ERROR_BODY_READ_LIMIT);
+  } catch {
+    if (attempt.reason === "caller") throw new RequestAbortedError();
+    return "";
+  }
+}
+
 type Sent =
   | { kind: "json"; response: ChatCompletionResponse; dropped: string[] }
   | { kind: "stream"; source: ChunkSource; dropped: string[] };
@@ -820,6 +835,7 @@ async function sendToProvider(
   const fetchUpstream = async (up: UpstreamRequest): Promise<Response> => {
     let response: Response;
     try {
+      attempt.httpRequests++;
       response = await fetch(up.url, { method: "POST", headers: up.headers, body: up.body, signal: attempt.signal });
     } catch (err) {
       throw mapUpstreamFailure(err, attempt, provider, limits, redact);
@@ -834,7 +850,7 @@ async function sendToProvider(
     let errText: string | undefined;
 
     if (!response.ok) {
-      errText = await readText(response, attempt, ERROR_BODY_READ_LIMIT);
+      errText = await errorText(response, attempt);
       if (
         up.injectedStreamOptions &&
         (response.status === 400 || response.status === 422) &&
@@ -845,7 +861,7 @@ async function sendToProvider(
         opts.log(`${provider} rejected stream_options; retrying without it`);
         up = buildUpstreamRequest(provider, apiKey, request, model, isStream, config, false);
         response = await fetchUpstream(up);
-        errText = response.ok ? undefined : await readText(response, attempt, ERROR_BODY_READ_LIMIT);
+        errText = response.ok ? undefined : await errorText(response, attempt);
       }
     }
 
@@ -885,6 +901,21 @@ async function sendToProvider(
       json = JSON.parse(text);
     } catch {
       throw new ProviderError(`${provider} returned a non-JSON response`, provider, response.status, { kind: "server" });
+    }
+    // A few compatible gateways wrap an error in a 2xx response. Do not
+    // meter it as success or replay an unclassified billing/auth failure.
+    if (json?.error) {
+      const status = errorStatus(json.error);
+      const detail = String(json.error.message ?? "upstream error");
+      throw new ProviderError(`${provider} returned an error: ${truncate(redact(detail))}`, provider, status, {
+        kind: status ? classifyHttpFailure(status, detail) : "server",
+        retryable: status === undefined ? false : undefined,
+        retryAfterMs: parseRetryAfter(response.headers.get("retry-after")),
+      });
+    }
+    if (!Array.isArray(anthropicStyle ? json?.content : json?.choices)) {
+      // A malformed success may still have been billed. Don't replay it.
+      throw new ProviderError(`${provider} returned an invalid completion`, provider, response.status, { kind: "server", retryable: false });
     }
     const result: ChatCompletionResponse = anthropicStyle
       ? fromAnthropicResponse(json as AnthropicResponse)
@@ -935,8 +966,9 @@ class Completion {
     const build = (): CompleteInfo => ({
       ...(this.served ? { provider: this.served.provider, model: this.served.model } : {}),
       requested_model: this.requested,
-      ...(r.usage ? { usage: r.usage } : {}),
-      usage_missing: r.usage === undefined,
+      // A callback must not change the response or the other callback's receipt.
+      ...(r.usage ? { usage: structuredClone(r.usage) } : {}),
+      usage_missing: r.usage == null,
       attempts: this.attempts.map((a) => ({ ...a })),
       fallback: !!this.served && !!first && (first.provider !== this.served.provider || first.model !== this.served.model),
       latency_ms: Date.now() - this.t0,
@@ -1065,13 +1097,15 @@ export async function routeRequest(
 
     const hasExplicitRules = !!(config.routingRules && config.routingRules.length > 0);
     const overallTimeoutMs = config.overallTimeout ?? 120_000;
-    const deadline = Date.now() + overallTimeoutMs;
-    // Explicit rules: honour every rule. Auto mode: walk every tier that has a key
-    // (capped for safety), instead of the old hard limit of 3 that stranded keys.
-    const maxProviderTiersToTry = hasExplicitRules
-      ? priorityTiers.length
-      : Math.min(priorityTiers.length, config.maxRetries || MAX_AUTO_TIERS);
-    const keysPerTier = Math.max(1, config.keysPerTier ?? 2);
+    const deadline = routeStart + overallTimeoutMs;
+    // Zero is the SDK's internal sentinel for the default: the full explicit
+    // chain, or up to eight eligible auto tiers. A positive cap applies to both.
+    const maxProviderTiersToTry = config.maxRetries > 0
+      ? Math.max(1, Math.floor(config.maxRetries))
+      : hasExplicitRules ? priorityTiers.length : MAX_AUTO_TIERS;
+    // Exhaust the provider's available credentials before changing providers.
+    // The overall deadline still bounds a large vault; callers can set a cap.
+    const keysPerTier = Math.max(1, Math.floor(config.keysPerTier ?? Number.POSITIVE_INFINITY));
 
     // Streams: time to first byte. Non-stream: total per-attempt time. Neither limits a healthy stream's duration.
     const ttfbLimit = options.timeoutMs ?? config.timeoutMs ?? config.timeout;
@@ -1080,6 +1114,7 @@ export async function routeRequest(
 
     const errors: ProviderError[] = [];
     let tiersAttempted = 0;
+    let unavailable: ProviderError | undefined;
 
     // OUTER LOOP: Iterate priority tiers sequentially.
     // Each tier represents an explicit fallback priority (e.g. Groq -> Anthropic -> OpenAI).
@@ -1092,37 +1127,22 @@ export async function routeRequest(
       let keys: string[] = [];
       for (const [storedProv, storedKeys] of providerKeys.entries()) {
         if (storedProv.toLowerCase() === tier.provider.toLowerCase()) {
-          keys = storedKeys;
-          break;
+          keys.push(...storedKeys);
         }
       }
+      keys = [...new Set(keys)];
 
       if (!keys || keys.length === 0) {
         // No keys for this provider in vault, skip to next tier without consuming tier retry budget
         continue;
       }
 
-      tiersAttempted++;
-
-      // Drop keys currently locked out *for this specific model* (a 404/"unknown
-      // model" on one model must not sideline the key for every other model).
-      const usableKeys = keys.filter((k) => !circuitBreaker.isModelLocked(k, tier.model));
-      if (usableKeys.length === 0) continue;
-
-      // `isAvailable` is a pure read now. If every key is cooling, promote exactly
-      // one (quota-best) to a HalfOpen probe instead of hammering them all.
-      let candidateKeys = usableKeys.filter((k) => circuitBreaker.isAvailable(k));
-      if (candidateKeys.length === 0) {
-        const probe = quotaMap.sortKeys(usableKeys)[0];
-        if (probe && circuitBreaker.probe(probe)) candidateKeys = [probe];
-        else candidateKeys = [usableKeys[0]];
-      }
-      const keysToTry = quotaMap.sortKeys(candidateKeys).slice(0, keysPerTier);
-
+      let keysAttempted = 0;
       const providerConfig = getProviderConfig(tier.provider);
       const wireModel = wireModelFor(tier.provider, tier.model, providerConfig);
 
-      for (const key of keysToTry) {
+      for (const key of quotaMap.sortKeys(keys)) {
+        if (keysAttempted >= keysPerTier) break;
         if (options.signal?.aborted) throw new RequestAbortedError();
 
         const remainingTime = deadline - Date.now();
@@ -1134,9 +1154,29 @@ export async function routeRequest(
           );
         }
 
-        const attemptTimeout = Math.min(isStreamRequest ? ttfbLimit : totalLimit, remainingTime);
+        // Check at dispatch, not just when building the queue: another call can
+        // put a queued key on cooldown. Skipping never consumes either budget.
+        const owner = Symbol();
+        if (circuitBreaker.isModelLocked(key, wireModel) || !circuitBreaker.probe(key, owner)) {
+          const wait = circuitBreaker.retryAfterMs(key, wireModel);
+          if (!unavailable || (wait !== undefined && wait < (unavailable.retryAfterMs ?? Infinity))) {
+            unavailable = new ProviderError(
+              "Matching keys are temporarily unavailable (cooldown, model lock or recovery probe)",
+              tier.provider, undefined, { retryable: true, retryAfterMs: wait }
+            );
+          }
+          continue;
+        }
+        if (keysAttempted === 0) tiersAttempted++;
+        keysAttempted++;
+
+        const perAttemptLimit = isStreamRequest ? ttfbLimit : totalLimit;
+        const attemptTimeout = perAttemptLimit > 0 ? Math.min(perAttemptLimit, remainingTime) : remainingTime;
         const attempt = new AttemptControl(options.signal);
         const limits = { timeoutMs: attemptTimeout, idleTimeoutMs: idleLimit };
+        // A keepalive is a byte, but not a usable completion. Keep the cascade
+        // deadline armed until prime() succeeds, never across a healthy stream.
+        const clearDeadline = isStreamRequest ? attempt.startTimer(remainingTime, "deadline") : undefined;
 
         try {
           const sent = await sendToProvider(tier.provider, key, request, tier.model, {
@@ -1148,7 +1188,9 @@ export async function routeRequest(
             log,
           });
 
-          const okEntry: RoutingAttempt = { provider: tier.provider, model: wireModel, ok: true };
+          const okEntry: RoutingAttempt = {
+            provider: tier.provider, model: wireModel, ok: true, http_requests: attempt.httpRequests,
+          };
           const makeMeta = (final: boolean, ttfbMs: number | undefined, usageMissing: boolean): KeyKingMeta => {
             const list = attempts.some((a) => a.ok) ? attempts : [...attempts, okEntry];
             const first = list[0];
@@ -1169,7 +1211,7 @@ export async function routeRequest(
 
           if (sent.kind === "json") {
             attempt.dispose();
-            circuitBreaker.recordSuccess(key);
+            circuitBreaker.recordSuccess(key, owner);
             attempts.push(okEntry);
             const resp = sent.response;
             const usageMissing = !resp.usage;
@@ -1188,23 +1230,38 @@ export async function routeRequest(
             buildMeta: makeMeta,
             mapError: (e) => mapUpstreamFailure(e, attempt, tier.provider, limits, redact),
             onEnd: (r) => {
-              if (r.error instanceof ProviderError && r.error.kind && r.error.kind !== "client") {
-                circuitBreaker.recordFailure(key, r.error.kind, r.error.retryAfterMs);
+              if (r.error instanceof ProviderError) {
+                const { kind, statusCode, retryAfterMs } = r.error;
+                if (kind === "model") circuitBreaker.lockModel(key, wireModel, 300_000);
+                else if (kind && kind !== "client") circuitBreaker.recordFailure(key, kind, retryAfterMs);
+                // The first chunk retains its point-in-time metadata. The final
+                // receipt and thrown error must reflect the interrupted answer.
+                Object.assign(okEntry, { ok: false, status: statusCode, statusCode, error_code: kind, error: r.error.message });
+                r.error.attempts = attempts.map(a => ({ ...a }));
               }
               if (r.error) log(`✗ ${tier.provider}/${wireModel} stream ended with error: ${r.error.message}`);
               completion.finish(r);
             },
+            startedAt: routeStart,
             now: Date.now,
           });
           // Read the first chunk before returning: failures up to here are still safe to fall back from.
           await handle.prime();
-          circuitBreaker.recordSuccess(key);
+          clearDeadline?.();
+          circuitBreaker.recordSuccess(key, owner);
           attempts.push(okEntry);
           completion.served = { provider: tier.provider, model: wireModel };
           return handle;
         } catch (err) {
           attempt.dispose();
-          if (err instanceof RequestAbortedError) throw err;
+          if (err instanceof RequestAbortedError) {
+            circuitBreaker.releaseProbe(key, owner);
+            attempts.push({
+              provider: tier.provider, model: wireModel, ok: false,
+              http_requests: attempt.httpRequests, error_code: "aborted",
+            });
+            throw err;
+          }
 
           const providerError =
             err instanceof ProviderError
@@ -1216,6 +1273,7 @@ export async function routeRequest(
             provider: tier.provider,
             model: wireModel,
             ok: false,
+            http_requests: attempt.httpRequests,
             status: providerError.statusCode,
             statusCode: providerError.statusCode,
             ...(providerError.kind ? { error_code: providerError.kind } : {}),
@@ -1225,11 +1283,10 @@ export async function routeRequest(
           const kind: FailureKind =
             providerError.kind ?? (providerError.statusCode === 401 ? "auth" : "network");
 
-          if (kind === "model") {
-            // Lock just this (key, model) pair and move on to the next tier.
-            circuitBreaker.lockModel(key, tier.model, 300_000);
-          } else if (kind !== "client") {
-            // A 400 is the caller's bad request, not the key's fault — don't sideline a shared key for it.
+          if (kind === "model" || kind === "client") {
+            circuitBreaker.releaseProbe(key, owner);
+            if (kind === "model") circuitBreaker.lockModel(key, wireModel, 300_000);
+          } else {
             circuitBreaker.recordFailure(key, kind, providerError.retryAfterMs);
           }
 
@@ -1240,7 +1297,7 @@ export async function routeRequest(
           );
 
           if (!providerError.retryable) {
-            // 400/401/403 mean the request or credential is wrong; another route would only bill a bogus retry.
+            // A request, authentication or billing error must not silently cascade.
             providerError.attempts = attempts.map((a) => ({ ...a }));
             throw providerError;
           }
@@ -1249,6 +1306,9 @@ export async function routeRequest(
     }
 
     if (errors.length === 0) {
+      // No requests were made: explain a temporary block without manufacturing
+      // a wire status or misleading callers that they have no configured keys.
+      if (unavailable) throw new AllProvidersFailedError(originalModel, [unavailable], []);
       throw new NoProviderError(originalModel);
     }
 

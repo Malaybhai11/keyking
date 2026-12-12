@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- Respect positive `maxRetries` on explicit rules as well as auto routing. Only tiers that actually make an attempt consume the tier budget.
+- Skip unavailable keys, honour positive 429 Retry-After delays without shortening them and permit a single recovery probe per key. When every key is blocked, return an empty attempt list and a wait hint if known. Cooldowns are per client.
+- Preserve known HTTP errors across broken error bodies and handle numeric error envelopes. Billing errors do not trigger automatic key changes.
+- Bound the pre-answer stream phase across keepalives, reject empty streams and serialize overlapping reads. Early cancellation and interrupted streams now report the actual attempt.
+- Include header wait and previous attempts in `ttfb_ms`, count `http_requests` on each attempt, and isolate metering callbacks from the returned usage object.
+- Match vault provider names case-insensitively in the public discovery methods; document Inception and the difference between key attempts and provider fallback.
+
+## 3.1.1
+
+- **Behaviour change — same-provider key failover:** try all available distinct keys for a provider/model before cascading to another provider, bounded by `overallTimeout`. Previously the default stopped after two keys. An explicit `keysPerTier` still caps attempts.
+- Include keys from all case-insensitive matches of a provider name, and avoid retrying duplicate credentials in the same tier.
+- Regression coverage for pools of 1, 5, 12, and 50 keys in normal and streaming requests, subsequent-request cooldowns, explicit caps, and provider fallback after every key fails.
+
 ## 3.1.0
 
 Routing-layer release for metered, multi-user gateways. All changes are additive to the public API
