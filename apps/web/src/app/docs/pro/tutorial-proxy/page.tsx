@@ -16,7 +16,7 @@ export default function TutorialProxyPage() {
  Proxy Setup Tutorial
  </h1>
  <p className="text-lg font-medium text-neutral-700 leading-relaxed border-l-[4px] border-[#00f0ff] pl-4">
- Learn how to slam any local Python or Node.js script straight through the KeyKing Axum Proxy in under 60 seconds. No excuses.
+ Connect a local Python or Node.js client to the OpenAI-compatible desktop proxy. Your provider keys stay in the vault instead of each project.
  </p>
  </div>
 
@@ -31,7 +31,7 @@ export default function TutorialProxyPage() {
  <span className="bg-[#fde047] text-black px-2 py-0.5 border-2 border-black">1</span>
  Start the Proxy
  </h3>
- <p className="text-sm font-medium ">Fire up the KeyKing Desktop App. Make sure the "Proxy Running" indicator is blazing green. It violently binds to port <span className="bg-black text-[#00e676] px-1 py-0.5 font-mono text-xs border border-black uppercase font-bold">8787</span> by default.</p>
+ <p className="text-sm font-medium ">Open KeyKing, add your provider keys and start the proxy. Confirm it is running on port <span className="bg-black text-[#00e676] px-1 py-0.5 font-mono text-xs border border-black uppercase font-bold">8787</span> by default.</p>
  </div>
  
  <div className="border-[3px] border-black p-6 bg-[#fcf6e6] ">
@@ -39,7 +39,7 @@ export default function TutorialProxyPage() {
  <span className="bg-[#00f0ff] text-black px-2 py-0.5 border-2 border-black">2</span>
  Copy System Key
  </h3>
- <p className="text-sm font-medium ">Navigate to the Dashboard. Click the "Copy System Key" button. This is your local authentication token.</p>
+ <p className="text-sm font-medium ">On the dashboard, select Copy System Key. Store this local token in a private environment variable named KEYKING_SYSTEM_KEY. Keep it out of source control.</p>
  </div>
 
  <div className="border-[3px] border-black bg-[#fcf6e6] p-6">
@@ -58,8 +58,8 @@ export default function TutorialProxyPage() {
  <span className="font-display font-black text-[10px] uppercase tracking-widest text-black">Terminal</span>
  </div>
  <pre className="font-mono text-sm bg-black text-[#00e676] p-6 font-bold overflow-x-auto">
-export OPENAI_BASE_URL=http://localhost:8787/v1{`\n`}
-export OPENAI_API_KEY=&lt;YOUR_SYSTEM_KEY&gt;{`\n`}
+export OPENAI_BASE_URL=http://127.0.0.1:8787/v1{`\n`}
+export OPENAI_API_KEY={'"$KEYKING_SYSTEM_KEY"'}{`\n`}
 python test.py
  </pre>
  </div>

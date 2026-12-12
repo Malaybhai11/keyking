@@ -76,3 +76,7 @@ body {
   background-color: #00f0ff;
   color: #000000;
 }
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+}
